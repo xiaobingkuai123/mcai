@@ -4,17 +4,46 @@ import cn.xiaobingkuai123.mcai.adapter.ApiAdapter;
 import com.google.gson.*;
 
 public final class ProviderResponseMetadata {
+    public static final int MAX_BYTES = 1024 * 1024;
+
     private ProviderResponseMetadata() {}
 
     public static String encode(String provider, String protocol, JsonObject response,
                                 JsonArray events, JsonElement replay) {
+        return encode(provider, protocol, response, events, replay, false);
+    }
+
+    static String encode(String provider, String protocol, JsonObject response,
+                         JsonArray events, JsonElement replay, boolean rawTruncated) {
         JsonObject metadata = new JsonObject();
         metadata.addProperty("provider", provider);
         metadata.addProperty("protocol", protocol);
-        if (response != null) metadata.add("raw_response", response);
-        if (events != null) metadata.add("raw_events", events);
         if (replay != null) metadata.add("replay_payload", replay);
-        return metadata.toString();
+        requireWithinLimit(metadata.toString());
+        if (rawTruncated) metadata.addProperty("truncated", true);
+        if (!rawTruncated && response != null) metadata.add("raw_response", response);
+        if (!rawTruncated && events != null) metadata.add("raw_events", events);
+        String encoded = metadata.toString();
+        if (fits(encoded)) return encoded;
+
+        // Raw diagnostics are optional. Drop them together so a partial capture cannot look complete.
+        metadata.remove("raw_response");
+        metadata.remove("raw_events");
+        metadata.addProperty("truncated", true);
+        encoded = metadata.toString();
+        requireWithinLimit(encoded);
+        return encoded;
+    }
+
+    static void requireWithinLimit(String encoded) {
+        if (encoded != null && !fits(encoded)) {
+            throw new IllegalArgumentException("Provider response metadata exceeds " + MAX_BYTES + " UTF-8 bytes");
+        }
+    }
+
+    private static boolean fits(String encoded) {
+        return encoded.length() <= MAX_BYTES
+                && encoded.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= MAX_BYTES;
     }
 
     public static JsonElement replay(ApiAdapter.Message message) {

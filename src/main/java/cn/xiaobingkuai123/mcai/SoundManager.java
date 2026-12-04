@@ -34,7 +34,7 @@ public class SoundManager {
     public void playPointsExhausted(Player player) { play(player, "points-exhausted"); }
     public void playHistoryCleared(Player player) { play(player, "history-cleared"); }
 
-    private void play(Player player, String configKey) {
+    void play(Player player, String configKey) {
         if (!enabled || player == null || !player.isOnline()) return;
         ConfigurationSection soundSection = plugin.getConfig().getConfigurationSection("sounds." + configKey);
         if (soundSection == null) return;

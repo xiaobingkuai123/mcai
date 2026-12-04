@@ -203,24 +203,30 @@ class BatchFixRegressionTest {
         assertThrows(AiStreamClient.ProtocolException.class,()->wire(new OpenAIAdapter(5),event("{\"choices\":[{\"delta\":{},\"finish_reason\":123}]}")+event("[DONE]")));
     }
 
-    @Test void cacheLogsAreBilingualAndRespectLiveConfigurationSwitch() {
+    @Test void cacheLogsUseSelectedLanguageAndRespectLiveConfigurationSwitch() throws Exception {
         var config = new org.bukkit.configuration.file.YamlConfiguration();
+        var english = LanguageManager.parseLanguage(java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/lang/en_US.yml")));
+        java.util.function.BiFunction<String, String[], String> localize = (key, args) -> {
+            String result = english.getString(key);
+            for (int i = 0; i < args.length; i += 2) result = result.replace("{" + args[i] + "}", args[i + 1]);
+            return result;
+        };
         List<String> logs = new ArrayList<>();
-        ChatManager.logCacheUsage(config, new ApiAdapter.CacheUsage("cached_tokens", 30, 70), logs::add);
-        ChatManager.logCacheUsage(config, new ApiAdapter.CacheUsage("cached_tokens", 0, 100), logs::add);
-        ChatManager.logCacheUsage(config, null, logs::add);
+        ChatManager.logCacheUsage(config, new ApiAdapter.CacheUsage("cached_tokens", 30, 70), localize, logs::add);
+        ChatManager.logCacheUsage(config, new ApiAdapter.CacheUsage("cached_tokens", 0, 100), localize, logs::add);
+        ChatManager.logCacheUsage(config, null, localize, logs::add);
         assertEquals(3, logs.size());
-        assertTrue(logs.get(0).contains("命中 / hit"));
-        assertTrue(logs.get(0).contains("命中 Token / hit=30"));
-        assertTrue(logs.get(0).contains("未命中 Token / miss=70"));
-        assertTrue(logs.get(1).contains("未命中 / miss"));
-        assertTrue(logs.get(2).contains("未报告 / not-reported"));
+        assertTrue(logs.get(0).contains("cache hit"));
+        assertTrue(logs.get(0).contains("hit tokens 30"));
+        assertTrue(logs.get(0).contains("miss tokens 70"));
+        assertTrue(logs.get(1).contains("cache miss"));
+        assertTrue(logs.get(2).contains("not reported"));
         config.set("ai.adapters.request.log-cache-usage", false);
-        ChatManager.logCacheUsage(config, new ApiAdapter.CacheUsage("cached_tokens", 30, 70), logs::add);
-        ChatManager.logCacheUsage(config, null, logs::add);
+        ChatManager.logCacheUsage(config, new ApiAdapter.CacheUsage("cached_tokens", 30, 70), localize, logs::add);
+        ChatManager.logCacheUsage(config, null, localize, logs::add);
         assertEquals(3, logs.size());
         config.set("ai.adapters.request.log-cache-usage", true);
-        ChatManager.logCacheUsage(config, null, logs::add);
+        ChatManager.logCacheUsage(config, null, localize, logs::add);
         assertEquals(4, logs.size());
     }
 }

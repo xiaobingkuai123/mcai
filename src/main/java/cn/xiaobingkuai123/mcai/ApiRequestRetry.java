@@ -28,12 +28,17 @@ final class ApiRequestRetry {
 
     ApiAdapter.AdapterResponse stream(HttpClient client, ApiAdapter adapter, HttpRequest request,
             Consumer<AiStreamClient.Delta> listener, int retries) throws Exception {
+        return stream(client, adapter, request, listener, retries, usage -> {});
+    }
+
+    ApiAdapter.AdapterResponse stream(HttpClient client, ApiAdapter adapter, HttpRequest request,
+            Consumer<AiStreamClient.Delta> listener, int retries, Consumer<ApiAdapter.TokenUsage> partialUsage) throws Exception {
         AtomicBoolean emitted = new AtomicBoolean();
         return execute(() -> AiStreamClient.send(client, adapter, request, delta -> {
             checkActive();
             emitted.set(true);
             listener.accept(delta);
-        }), retries, emitted::get);
+        }, partialUsage), retries, emitted::get);
     }
 
     <T> T execute(Operation<T> operation, int retries, BooleanSupplier emitted) throws Exception {

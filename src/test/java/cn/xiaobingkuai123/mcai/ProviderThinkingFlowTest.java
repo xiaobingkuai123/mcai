@@ -58,7 +58,7 @@ class ProviderThinkingFlowTest {
         final List<AiStreamClient.Delta> events = new ArrayList<>();
         final AtomicBoolean valid = new AtomicBoolean(true);
         final ChatManager.ApiRequestProfile profile;
-        final PublicAiManager.PublicBossBars bars = new PublicAiManager.PublicBossBars(scheduler, valid::get, k -> k, null);
+        final PublicAiManager.PublicBossBars bars = new PublicAiManager.PublicBossBars(scheduler, valid::get, (viewer, key) -> key, null);
         String thinkingTitle, answerTitle;
         PublicFlow(ApiAdapter adapter) { this(adapter, "summary"); }
         PublicFlow(ApiAdapter adapter, String display) {
@@ -79,7 +79,7 @@ class ProviderThinkingFlowTest {
         String title() { return ((TextComponent) ((BossBar) recipient.shown.iterator().next()).name()).content(); }
         void finish(ApiAdapter.AdapterResponse response) {
             bars.close(); scheduler.run(); assertTrue(recipient.shown.isEmpty());
-            PublicAiManager.deliverResult(scheduler, valid::get, null, null, response.content(), recipient.chat::add);
+            PublicAiManager.deliverResult(scheduler, valid::get, null, null, response.content(), recipient.chat::add, answer -> answer);
             assertEquals(List.of(response.content()), recipient.chat);
         }
     }
@@ -171,12 +171,12 @@ class ProviderThinkingFlowTest {
             if (m.getName().equals("sendMessage")) { messages.add((String)a[0]); return null; }
             throw new AssertionError("Console delivery must not access player state: " + m.getName());
         });
-        PublicAiManager.deliverResult(scheduler, valid::get, console, "summary", "answer", broadcast::add);
+        PublicAiManager.deliverResult(scheduler, valid::get, console, "summary", "answer", broadcast::add, answer -> answer);
         scheduler.run(); assertEquals(List.of("answer"), messages); assertEquals(List.of("summary", "answer"), broadcast);
-        PublicAiManager.deliverResult(scheduler, valid::get, console, null, "stale", broadcast::add);
+        PublicAiManager.deliverResult(scheduler, valid::get, console, null, "stale", broadcast::add, answer -> answer);
         valid.set(false); scheduler.run(); assertEquals(List.of("answer"), messages);
         int before = broadcast.size();
-        PublicAiManager.deliverResult(scheduler, valid::get, console, null, "already stale", broadcast::add);
+        PublicAiManager.deliverResult(scheduler, valid::get, console, null, "already stale", broadcast::add, answer -> answer);
         scheduler.run(); assertEquals(before, broadcast.size()); assertEquals(List.of("answer"), messages);
     }
 

@@ -31,9 +31,13 @@ enum MainSessionAction {
         return java.util.Arrays.stream(values()).filter(action -> action.allowed(canUse, admin)).toList();
     }
 
-    static MainSessionAction click(int slot, Material material, boolean canUse, boolean admin) {
+    int slot(boolean purchase) {
+        return !purchase && (this == SERVER || this == CLEAR) ? slot + 1 : slot;
+    }
+
+    static MainSessionAction click(int slot, Material material, boolean canUse, boolean admin, boolean purchase) {
         for (var action : values()) {
-            if (action.slot == slot && action.material == material && action.allowed(canUse, admin)) return action;
+            if (action.slot(purchase) == slot && action.material == material && action.allowed(canUse, admin)) return action;
         }
         return null;
     }

@@ -26,7 +26,7 @@ public final class PlayerStreamOutput {
     private volatile PreviewState previewState=new PreviewState(false,"");
     private BossBar bar; private boolean displayedAnswerPhase; private long lastTickErrorLog;
     public PlayerStreamOutput(McAI plugin, Player player) {
-        this(plugin, player, plugin.schedulerAdapter, generationValid(plugin, player.getUniqueId()), plugin.languageManager::get,
+        this(plugin, player, plugin.schedulerAdapter, generationValid(plugin, player.getUniqueId()), key -> plugin.languageManager.get(player, key),
                 System::nanoTime, () -> plugin.soundManager.playAnswer(player), plugin.getLogger(),
                 plugin.getConfig().getLong("ai.personal.streaming.update-ticks", 4),
                 plugin.getConfig().getInt("ai.personal.streaming.preview-code-points", 48),
@@ -75,5 +75,5 @@ public final class PlayerStreamOutput {
     private void scheduleHide(){BossBar finalBar=bar;if(finalBar==null)return;if(bossbarHoldTicks<=0){hideBar();return;}scheduler.runTaskLater(player,()->{if(enabled.getAsBoolean()&&player.isOnline()&&bar==finalBar){player.hideBossBar(finalBar);bar=null;}},bossbarHoldTicks);}
     public synchronized void closeNow(){closed.set(true);pendingReasoningChunks.clear();pendingChatReasoning.setLength(0);hideBar();} public synchronized void closeOnDisable(){closed.set(true);pendingReasoningChunks.clear();}
     private void hideBar(){if(bar!=null){player.hideBossBar(bar);bar=null;}}
-    public static void sendText(McAI plugin,Player player,String labelKey,String text,ChatColor color){player.sendMessage(plugin.languageManager.get(labelKey));if(text==null||text.isBlank())return;String normalized=text.replace("\r\n","\n").replace('\r','\n');for(String line:normalized.split("\n",-1)){if(line.isEmpty())continue;int offset=0;while(offset<line.length()){int end=line.offsetByCodePoints(offset,Math.min(240,line.codePointCount(offset,line.length())));player.sendMessage(color.toString()+line.substring(offset,end));offset=end;}}}
+    public static void sendText(McAI plugin,Player player,String labelKey,String text,ChatColor color){player.sendMessage(plugin.languageManager.get(player, labelKey));if(text==null||text.isBlank())return;String normalized=text.replace("\r\n","\n").replace('\r','\n');for(String line:normalized.split("\n",-1)){if(line.isEmpty())continue;int offset=0;while(offset<line.length()){int end=line.offsetByCodePoints(offset,Math.min(240,line.codePointCount(offset,line.length())));player.sendMessage(color.toString()+line.substring(offset,end));offset=end;}}}
 }

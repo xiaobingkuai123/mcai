@@ -2,10 +2,13 @@ package cn.xiaobingkuai123.mcai;
 
 import cn.xiaobingkuai123.mcai.adapter.ApiAdapter;
 import cn.xiaobingkuai123.mcai.adapter.ApiRequestOptions;
+import cn.xiaobingkuai123.mcai.adapter.DeepSeekAdapter;
+import org.bukkit.configuration.ConfigurationSection;
 
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -14,6 +17,39 @@ import java.util.function.Supplier;
 import java.util.logging.Logger;
 
 final class ConversationTitleService implements AutoCloseable {
+    private static final String TITLE_PATH = "ai.sessions.title.";
+
+    enum Mode { DEEPSEEK, SAME_MODEL, NONE }
+
+    record Settings(Mode mode, int maxLength, int maxTokens, Target deepSeek) {
+        static Settings read(ConfigurationSection config) {
+            Mode mode = switch (config.getString(TITLE_PATH + "mode", "same-model").strip().toLowerCase(Locale.ROOT)) {
+                case "deepseek" -> Mode.DEEPSEEK;
+                case "same-model" -> Mode.SAME_MODEL;
+                case "none" -> Mode.NONE;
+                default -> throw new IllegalArgumentException("Invalid " + TITLE_PATH + "mode");
+            };
+            Target deepSeek = null;
+            if (mode == Mode.DEEPSEEK) {
+                String baseUrl = config.getString("ai.adapters.deepseek.base-url", "").strip();
+                String key = config.getString("ai.adapters.deepseek.api-key", "").strip();
+                String model = config.getString(TITLE_PATH + "deepseek-model", "deepseek-flash").strip();
+                if (baseUrl.isEmpty() || key.isEmpty() || model.isEmpty()) {
+                    throw new IllegalArgumentException("DeepSeek title mode requires ai.adapters.deepseek and a title model");
+                }
+                deepSeek = new Target("deepseek", new DeepSeekAdapter(15), baseUrl, key, model);
+            }
+            return new Settings(mode, config.getInt(TITLE_PATH + "max-length", 28),
+                    config.getInt(TITLE_PATH + "max-output-tokens", 64), deepSeek);
+        }
+
+        boolean enabled() { return mode != Mode.NONE; }
+
+        Target target(Target current) { return mode == Mode.DEEPSEEK ? deepSeek : current; }
+    }
+
+    record Target(String provider, ApiAdapter adapter, String baseUrl, String apiKey, String model) {}
+
     record Claim(ConversationOwner owner, long id, String fallback) {}
     private final ConversationRepository sessions;
     private final Supplier<HttpClient> http;
@@ -46,17 +82,18 @@ final class ConversationTitleService implements AutoCloseable {
         });
     }
 
-    void generate(Claim claim, McAI.PersonalMode mode, String question, String answer,
-            String nativeTitle, int maxLength, int maxTokens) {
-        generate(claim, mode.provider(), mode.adapter(), mode.baseUrl(), mode.apiKey(), mode.model(),
-                question, answer, nativeTitle, maxLength, maxTokens);
+    void generate(Claim claim, Settings settings, Target current, String question, String answer) {
+        if (claim == null || !settings.enabled()) return;
+        Target target = settings.target(current);
+        generate(claim, target.provider(), target.adapter(), target.baseUrl(), target.apiKey(), target.model(),
+                question, answer, null, settings.maxLength(), settings.maxTokens());
     }
 
     synchronized void generate(Claim claim, String provider, ApiAdapter adapter, String baseUrl, String key,
             String model, String question, String answer,
             String nativeTitle, int maxLength, int maxTokens) {
         if (claim == null || closed || !pending.containsKey(claim.id())) return;
-        if ("deepseek".equalsIgnoreCase(provider)) {
+        if ("deepseek".equalsIgnoreCase(provider) && nativeTitle != null && !nativeTitle.isBlank()) {
             finish(claim, normalize(nativeTitle, maxLength));
             return;
         }

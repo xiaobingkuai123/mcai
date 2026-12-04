@@ -49,6 +49,11 @@ public final class AiStreamClient {
             HttpRequest original,
             Consumer<Delta> listener
     ) throws Exception {
+        return send(client, adapter, original, listener, usage -> {});
+    }
+
+    static ApiAdapter.AdapterResponse send(HttpClient client, ApiAdapter adapter, HttpRequest original,
+            Consumer<Delta> listener, Consumer<ApiAdapter.TokenUsage> partialUsage) throws Exception {
         HttpRequest request = toStreamingRequest(adapter, original);
 
         Duration timeout = request.timeout().orElse(Duration.ofSeconds(120));
@@ -95,11 +100,7 @@ public final class AiStreamClient {
                     if (!accumulator.streamTerminated || !accumulator.generationCompleted)
                         throw new ProtocolException("AI stream closed before its terminal event");
                 } catch (Exception failure) {
-                    ApiAdapter.TokenUsage partial = TokenUsageParser.complete(accumulator.tokenUsage, false);
-                    java.util.logging.Logger.getLogger(AiStreamClient.class.getName()).info("AI token usage: input="
-                            + (partial == null || partial.inputTokens() == null ? "not-reported" : partial.inputTokens())
-                            + ", output=" + (partial == null || partial.outputTokens() == null ? "not-reported" : partial.outputTokens())
-                            + ", complete=false");
+                    partialUsage.accept(TokenUsageParser.complete(accumulator.tokenUsage, false));
                     throw failure;
                 }
 
@@ -212,7 +213,7 @@ public final class AiStreamClient {
         if ("[DONE]".equals(trimmed)) {
             if (!(adapter instanceof OpenAIAdapter || adapter instanceof DeepSeekAdapter) || !accumulator.generationCompleted)
                 throw new ProtocolException("Generation terminal state missing before [DONE]");
-            accumulator.rawEvents.add(trimmed);
+            accumulator.recordEvent(new JsonPrimitive(trimmed));
             accumulator.streamTerminated = true;
             return;
         }
@@ -231,8 +232,8 @@ public final class AiStreamClient {
         // Preserve the SSE event name separately from the provider's JSON object.
         JsonObject event = new JsonObject();
         if (eventName != null && !eventName.isEmpty()) event.addProperty("event", eventName);
-        event.add("data", root.deepCopy());
-        accumulator.rawEvents.add(event);
+        event.add("data", root);
+        accumulator.recordEvent(event);
         if (adapter instanceof OpenAIResponsesAdapter && root.has("sequence_number")
                 && !accumulator.responseEvents.add(root.get("sequence_number").getAsLong())) return;
         String type = string(root, "type");
@@ -519,7 +520,21 @@ public final class AiStreamClient {
 
     private static final class Accumulator {
         private final ApiAdapter adapter;
-        private final JsonArray rawEvents = new JsonArray();
+        private JsonArray rawEvents = new JsonArray();
+        private int rawEventBytes = 2;
+        private boolean rawTruncated;
+
+        private void recordEvent(JsonElement event) {
+            if (rawTruncated) return;
+            int bytes = event.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            if ((long) rawEventBytes + bytes + 1 > ProviderResponseMetadata.MAX_BYTES) {
+                rawEvents = null;
+                rawTruncated = true;
+                return;
+            }
+            rawEventBytes += bytes + 1;
+            rawEvents.add(event.deepCopy());
+        }
         private final JsonObject chatMessage = new JsonObject();
         private final JsonArray geminiMetadata = new JsonArray();
         private final java.util.SortedMap<Integer, JsonObject> responseItems = new java.util.TreeMap<>();
@@ -532,7 +547,7 @@ public final class AiStreamClient {
             String provider = adapter instanceof DeepSeekAdapter ? "deepseek"
                     : adapter instanceof GeminiAdapter ? "gemini"
                     : adapter instanceof AnthropicAdapter ? "anthropic" : "openai";
-            return ProviderResponseMetadata.encode(provider, adapter.protocolId(), null, rawEvents, replay());
+            return ProviderResponseMetadata.encode(provider, adapter.protocolId(), null, rawEvents, replay(), rawTruncated);
         }
 
         private JsonElement replay() {

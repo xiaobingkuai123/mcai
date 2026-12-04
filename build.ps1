@@ -75,7 +75,7 @@ if ($interactive) {
         exit 2
     }
     $choosingLanguage = $true
-    $languageIndex = 0
+    $languageIndex = 1
     $modeIndex = 0
     while (!$Mode) {
         $selected = if ($choosingLanguage) { $languageIndex } else { $modeIndex }

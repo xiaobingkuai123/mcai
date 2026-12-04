@@ -2,23 +2,20 @@
 
 [![Latest release](https://img.shields.io/github/v/release/xiaobingkuai123/mcai)](https://github.com/xiaobingkuai123/mcai/releases/latest)
 
-**Latest version: [1.0.2](https://github.com/xiaobingkuai123/mcai/releases/tag/v1.0.2)**
+**Latest version: [1.0.3](https://github.com/xiaobingkuai123/mcai/releases/tag/v1.0.3)**
 
 McAI provides private and shared public AI conversations for Minecraft Paper and Folia servers, with commands, Java Edition menus, and Floodgate Bedrock Edition forms.
 
-## What's new in 1.0.2
+## What's new in 1.0.3
 
-Version **1.0.1** is represented by commit [`2c342c4`](https://github.com/xiaobingkuai123/mcai/commit/2c342c4). The following changes describe **1.0.2 compared with that 1.0.1 baseline**, including changes made after that commit:
+- Added SQLite-backed conversations, with separate histories for each player, the console, and public AI. Saved messages and model context have separate limits.
+- Added session creation, switching, renaming, message browsing, and deletion in Java menus and Bedrock forms, with `/ai session` commands for private sessions. Administrators can manage public and console sessions from the menu.
+- Added automatic titles using the current model or DeepSeek, configurable visibility for provider/model and title status, and a configurable time zone for session timestamps.
+- Store provider responses separately from data used for context replay, preserving supported metadata and filtering display-only fields.
+- Added per-player locale detection and an administrator-configured fallback language for players, console messages, and logs. Improved point accounting and request cleanup.
+- Added build options for Chinese or English configuration comments and for server-loaded or bundled dependencies. Interactive builds default to English.
 
-- Added public AI with a shared conversation, independent provider/model, prompt, point cost, history, administrator session decisions, and BossBar previews.
-- Reorganized configuration into `ai.adapters`, `ai.personal`, and `ai.public`. Each private mode can select its own model and thinking settings. Failed configuration validation retains the previous valid settings.
-- Fixed DeepSeek URL construction for both the official root and `/v1` base URLs while preserving proxy prefixes. The bundled DeepSeek mode now uses `deepseek-flash`.
-- Added model capability validation for Anthropic extended/adaptive thinking and Sonnet 5.5 `between_tools`, display validation, sampling restrictions, and signature preservation.
-- Added unified completion states: completed, incomplete, refused, blocked, paused, unsupported, and failed. Valid refusals can be displayed and saved; incomplete responses cannot become complete history rounds.
-- Fixed final streaming Usage reception after Chat Completions finish reasons, Responses refusal events, Anthropic cumulative Usage, and Gemini prompt feedback/status handling.
-- Added complete Token Usage reporting and corrected Anthropic input/cache accounting. Bilingual cache logs can be disabled with `ai.adapters.request.log-cache-usage`.
-- Protected history commits and delivery against logout, clear, and reconnect races. Versioned persistence prevents stale snapshots from restoring deleted history.
-- Improved retries, console round limits, Folia scheduling, shutdown cleanup, language fallback, configuration comments, and regression tests.
+[Compare v1.0.2 with v1.0.3](https://github.com/xiaobingkuai123/mcai/compare/v1.0.2...v1.0.3).
 
 ## Requirements
 
@@ -29,14 +26,15 @@ Version **1.0.1** is represented by commit [`2c342c4`](https://github.com/xiaobi
 
 ## Installation and upgrade
 
-1. Download [mcai-1.0.2.jar](https://github.com/xiaobingkuai123/mcai/releases/download/v1.0.2/mcai-1.0.2.jar).
-2. Stop the server and back up `plugins/McAI/`, including configuration, histories, and point data.
-3. Replace the old plugin JAR. Keep only one McAI JAR in `plugins/`.
-4. For a new installation, start the server to generate the configuration, then configure credentials and models in `plugins/McAI/config.yml`.
-5. **Upgrading from 1.0.1 requires configuration migration.** Replace the old `api.*`, `chat.*`, and `public-ai.*` structure with `ai.adapters.*`, `ai.personal.*`, and `ai.public.*`. Follow the [default configuration](src/main/resources/config.yml) and copy your credentials, model IDs, and preferences into the new structure. Do not overwrite your only copy of a configuration containing API keys.
-6. Start the server. Later configuration changes can use `/ai reload`; replacing the plugin JAR requires a restart.
+1. Choose one plugin JAR from the [1.0.3 release](https://github.com/xiaobingkuai123/mcai/releases/tag/v1.0.3). `mcai-1.0.3-paper-en_US.jar` has English configuration comments and `mcai-1.0.3-paper-zh_CN.jar` has Chinese configuration comments. Both contain both message translations and use the server's library loader for Gson and SQLite JDBC.
+2. Stop the server and back up `plugins/McAI/`, including configuration, conversation histories, and point data.
+3. Replace the old plugin JAR and keep only one McAI plugin JAR in `plugins/`. Paper or Folia needs access to its configured Maven repository to download dependencies that are missing locally.
+4. Use the matching configuration template and copy over your credentials, model IDs, prompts, and preferences. For new installations, start the server to generate the configuration first. [English template](src/main/config/en_US/config.yml) · [Chinese template](src/main/resources/config.yml)
+5. Restart the server. Later configuration changes can use `/ai reload`.
 
-History YAML retains its existing format. Always back up before upgrading. Do not publish real API keys.
+When upgrading from 1.0.2, move each permission group's `max-history` value to `max-context-rounds` and review the new `max-sessions` setting. Move the public history round limit to `ai.public.context.max-rounds` and the console context limit to `ai.personal.console.max-context-rounds`. Review `ai.sessions` for database, title, and display options. Keep a backup of legacy YAML history, which is not automatically imported into the SQLite database.
+
+When upgrading from 1.0.1 or earlier, also transfer settings from the old `api.*`, `chat.*`, and `public-ai.*` sections into `ai.adapters.*`, `ai.personal.*`, and `ai.public.*`.
 
 ## Configuration
 
@@ -44,18 +42,18 @@ See [config.yml](src/main/resources/config.yml) for annotated settings. Edit `pl
 
 | Path | Purpose |
 | --- | --- |
-| `language` | Loads `lang/<identifier>.yml`; bundled languages are `zh_CN` and `en_US`. Missing/invalid resources fall back to Chinese. |
+| `language`, `default-language` | Use `auto` to match the client locale, or choose a fixed language identifier. `default-language` supplies player fallbacks and the console and log language. |
 | `ai.adapters.<provider>` | Credentials, Base URL, API type, and provider-specific options. |
 | `ai.adapters.request` | Timeout, retries, global streaming switch, and sampling where supported. |
-| `ai.adapters.request.log-cache-usage` | Bilingual cache-log switch, enabled by default. Does not disable caching or Token Usage logs. |
+| `ai.adapters.request.log-cache-usage` | Cache-log switch, enabled by default. Does not disable caching or Token Usage logs. |
 | `ai.personal.modes` | Independent settings for `normal`, `normal-thinking`, `advanced`, and `advanced-thinking`. |
 | `ai.personal.prompt.system` | Private system prompt. |
-| `ai.personal.history` | Private history mode and persistence. Player round limits come from permission-group `max-history`. |
-| `ai.personal.console` | Console history limit and request/response logging. |
+| `ai.sessions` | SQLite database, automatic titles, display options, and conversation defaults. |
+| `ai.personal.console` | Console context limit and request/response logging. |
 | `ai.personal.streaming` | Private previews, thinking display, and non-streaming answer delay. |
-| `ai.public` | Public trigger, provider/model, cost, prompt, context, thinking, and shared history. |
+| `ai.public` | Public trigger, provider/model, cost, prompt, context length and thinking. |
 | `points`, `rate-limit`, `daily-limit` | Private-mode charges, point purchases, request frequency, and daily quotas. |
-| `permissions.groups` | Per-group daily points, question length, and private history limit. |
+| `permissions.groups` | Per-group daily points, question length, private context length, and session limits. |
 | `sounds` | Interaction sounds. |
 
 ### Providers and endpoints
@@ -97,6 +95,14 @@ Token Usage logs distinguish missing values from reported zeros and include inpu
 ```text
 /ai
 /ai help
+/ai session
+/ai session list [page]
+/ai session new
+/ai session open <ID>
+/ai session rename <ID> <name>
+/ai session delete <ID>
+/ai session view <ID>
+/ai session clear
 /ai chat <question>
 /ai chat think <question>
 /ai pro chat <question>
@@ -123,15 +129,11 @@ Players open the menu with `/ai`. Enter `c` or `cancel` to cancel interactive in
 
 ## History and public sessions
 
-Private histories are isolated by player; the console has a separate history. `sliding` drops the oldest rounds. `accumulate` prompts for a new conversation when the permission-group limit is reached. `max-history: 0` retains no private rounds. Displayed round-count suffixes are not model history.
+Private histories are scoped to each player. The console and public AI each have their own history. The default database is `plugins/McAI/sessions.db`. Back it up with the server stopped. `max-context-rounds` controls how many stored rounds are sent to the model. A private limit of `0` disables replay while preserving saved messages. `max-sessions` limits the number of private sessions per permission group.
 
-Clearing private history invalidates that player's old requests and deletes existing files even when persistence is disabled. Stale saves cannot overwrite a clear or newer reconnect history. Logout uses coordinated synchronous persistence, so it may wait for one disk write.
+Use `/ai session` or the Java or Bedrock menu to manage private conversations. `/ai session clear` opens a confirmation for clearing private history. Administrators can manage shared and console conversations from the main menu. Public AI responds to `@AI <question>` by default, and `/ai public setname <name>` changes the trigger. Public requests have separate costs, prompts, and context limits. The asker's logout does not cancel a public request. Context templates support `{player}` and optional PlaceholderAPI placeholders.
 
-Public AI is triggered by `@AI <question>` by default. `/ai public setname <name>` changes it. Public costs, prompts, and histories are separate from private sessions; the asker's logout does not cancel a public request. Context templates support `{player}` and optional PlaceholderAPI placeholders; context is not broadcast as the original question.
-
-When public `accumulate` history reaches its limit, a new session starts automatically if no administrators are online. Otherwise administrators receive a decision menu. Acceptance resets the session; rejection or timeout locks it. The last invited administrator leaving can trigger a reset. `/ai public clear` clears and unlocks the public session; `/ai clear` clears personal history. Reloading does not deliberately unlock an existing lock.
-
-Public history uses `history/public-ai.yml`. Disabling persistence or clearing public history deletes the old file without affecting private histories. The public lock is stored separately in `public-ai-state.yml`.
+The default `ai.sessions.title.mode` is `same-model`. Use `deepseek` to send the first question and answer to the configured DeepSeek connection for title generation, or `none` to retain the localized default title. Use `ai.sessions.display` to configure who can see provider/model and title status and which time zone is used in session views.
 
 ## Points and limits
 
@@ -141,27 +143,20 @@ Permission groups are matched in file order; the last matching group wins, with 
 
 ## Build and validation
 
-With Java 21 and Maven, double-click `build.bat` on Windows or run `bash build.sh` on Linux or macOS. Use the Up and Down arrows and Enter to select the language of the `config.yml` comments, then choose how to load Gson and SQLite. The menus switch language as you highlight an option. Press B in the dependency menu to go back or Q to quit. The bundled option produces `target/mcai-<version>.jar`. The Paper/Folia download option produces `target/mcai-<version>-paper.jar` and resolves dependencies at server startup from the configured Maven Central mirror. Both variants use the same YAML settings. Keep the settings in both templates in sync when editing them.
+Use Java 21 or later and Maven. On Windows, run `build.bat`. On Linux or macOS, run `bash build.sh`. Use the arrow keys and Enter to choose the configuration comment language and dependency mode. English is preselected. Press B in the dependency menu to go back or Q to quit.
 
-For automation, pass both selections, for example `build.bat en_US paper` or `bash build.sh en_US paper`. The first argument is `zh_CN` or `en_US`. The second is `bundled` or `paper`.
-
-For a standard bundled build with Chinese config comments, run:
-
-```bash
-mvn clean verify
-```
-
-Artifacts:
+For scripted builds, pass a language (`en_US` or `zh_CN`) and dependency mode (`paper` or `bundled`).
 
 ```text
-target/mcai-1.0.2.jar
-target/mcai-1.0.2-sources.jar
-target/mcai-1.0.2-javadoc.jar
+build.bat en_US paper
+build.bat zh_CN bundled
+bash build.sh en_US paper
+bash build.sh zh_CN bundled
 ```
 
-Paper API, Vault, Floodgate, and Cumulus are provided dependencies. Gson is loaded through `plugin.yml` libraries.
+The `paper` mode creates `target/mcai-1.0.3-paper.jar` and declares Gson and SQLite JDBC in `plugin.yml` for Paper or Folia to load. The `bundled` mode creates `target/mcai-1.0.3.jar` with Gson and SQLite JDBC included. Each build cleans `target/`, so copy any artifact you want to keep before selecting another combination. Both config templates expose the same settings.
 
-The current suite contains 116 passing tests covering request construction, SSE status and Usage, refusal/truncation, signature replay, persistence races, round limits, output scheduling, and language fallback. HTTP/SSE fixtures and scheduler tests do not replace real Paper/Folia server integration testing.
+The GitHub release includes the two `paper` plugin JARs plus source and Javadoc JARs. Use the scripts above to build your preferred combination locally. Run `mvn clean verify` for a bundled build with Chinese configuration comments and the Maven test suite.
 
 ## License
 

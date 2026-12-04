@@ -22,7 +22,7 @@ public class GUIListener implements Listener {
 
         event.setCancelled(true);
         if (event.getRawSlot() < 0 || event.getRawSlot() >= top.getSize()) return;
-        ItemStack item = event.getCurrentItem();
+        ItemStack item = top.getItem(event.getRawSlot());
         if (item == null || item.getType() == Material.AIR) return;
 
         int slot = event.getRawSlot();
@@ -46,9 +46,9 @@ public class GUIListener implements Listener {
                     else if (type == Material.BARRIER && player.hasPermission("mcai.admin")) openConfirmation(plugin, player, ClearConfirmHolder.Action.CLEAR_PUBLIC_HISTORY, 0);
                 } else {
                     boolean canUse = player.hasPermission("mcai.use");
-                    var action = MainSessionAction.click(slot, type, canUse, player.hasPermission("mcai.admin"));
+                    var action = MainSessionAction.click(slot, type, canUse, player.hasPermission("mcai.admin"), menu.purchase);
                     if (action != null) handleSessionAction(action, player);
-                    else if (canUse) handleMainMenuClick(type, player);
+                    else if (canUse && (slot != JavaMainMenu.BUY_SLOT || menu.purchase)) handleMainMenuClick(slot, type, player);
                 }
             } else if (player.hasPermission("mcai.use")) {
                 if (holder instanceof ModeMenuHolder) handleModeMenuClick(type, player);
@@ -72,22 +72,22 @@ public class GUIListener implements Listener {
         }
     }
 
-    private void handleMainMenuClick(Material type, Player player) {
-        if (type == Material.PAPER) {
+    private void handleMainMenuClick(int slot, Material type, Player player) {
+        if (slot == JavaMainMenu.NORMAL_SLOT && type == Material.PAPER) {
             plugin.soundManager.playButtonClick(player);
             player.closeInventory();
             plugin.isProMode.put(player.getUniqueId(), false);
             new ModeMenu(plugin, player, false).open();
-        } else if (type == Material.DIAMOND) {
+        } else if (slot == JavaMainMenu.PRO_SLOT && type == Material.DIAMOND) {
             plugin.soundManager.playButtonClick(player);
             player.closeInventory();
             plugin.isProMode.put(player.getUniqueId(), true);
             new ModeMenu(plugin, player, true).open();
-        } else if (type == Material.GOLD_INGOT) {
+        } else if (slot == JavaMainMenu.BUY_SLOT && type == Material.GOLD_INGOT) {
             plugin.soundManager.playButtonClick(player);
             player.closeInventory();
-            if (!plugin.economyEnabled) {
-                player.sendMessage(plugin.languageManager.get("buy-disabled"));
+            if (!plugin.economyManager.isPointPurchaseAvailable()) {
+                player.sendMessage(plugin.languageManager.get(player, "buy-disabled"));
             } else {
                 plugin.economyManager.startPurchaseInput(player);
             }
@@ -140,7 +140,7 @@ public class GUIListener implements Listener {
             plugin.soundManager.playHistoryCleared(player);
             if (holder.action == ClearConfirmHolder.Action.CLEAR_PUBLIC_HISTORY) plugin.publicAiManager.clearHistory();
             else plugin.clearPlayerHistory(player.getUniqueId());
-            player.sendMessage(plugin.languageManager.get(holder.action == ClearConfirmHolder.Action.CLEAR_PUBLIC_HISTORY ? "public-ai-cleared" : "history-cleared"));
+            player.sendMessage(plugin.languageManager.get(player, holder.action == ClearConfirmHolder.Action.CLEAR_PUBLIC_HISTORY ? "public-ai-cleared" : "history-cleared"));
             player.closeInventory();
         } else if (type == Material.RED_WOOL) {
             plugin.soundManager.playButtonClick(player);
@@ -152,25 +152,26 @@ public class GUIListener implements Listener {
         player.closeInventory();
         plugin.waitingInputType.put(player.getUniqueId(), "chat");
         int points = plugin.economyManager.getRemainingPoints(player);
-        player.sendMessage(plugin.languageManager.get("chat-input-prompt"));
-        player.sendMessage(plugin.languageManager.get("chat-input-balance", "points", String.valueOf(points)));
+        player.sendMessage(plugin.languageManager.get(player, "chat-input-prompt"));
+        player.sendMessage(plugin.languageManager.get(player, "chat-input-balance", "points", String.valueOf(points)));
     }
 
     static void openConfirmation(McAI plugin, Player player, ClearConfirmHolder.Action action, long decisionId) {
         boolean decision = action == ClearConfirmHolder.Action.PUBLIC_RESET_DECISION;
         String title = decision ? "public-ai-decision-title" : action == ClearConfirmHolder.Action.CLEAR_PUBLIC_HISTORY
                 ? "public-ai-clear-confirm" : "public-ai-personal-confirm";
-        Inventory inv = Bukkit.createInventory(new ClearConfirmHolder(action, decisionId), 9, plugin.languageManager.get(title));
-        inv.setItem(3, button(plugin, Material.GREEN_WOOL, decision ? "public-ai-accept" : "clear-confirm-yes"));
-        inv.setItem(5, button(plugin, Material.RED_WOOL, decision ? "public-ai-reject" : "clear-confirm-no"));
+        var lang = plugin.languageManager.forRecipient(player);
+        Inventory inv = Bukkit.createInventory(new ClearConfirmHolder(action, decisionId), 9, lang.get(title));
+        inv.setItem(3, button(lang, Material.GREEN_WOOL, decision ? "public-ai-accept" : "clear-confirm-yes"));
+        inv.setItem(5, button(lang, Material.RED_WOOL, decision ? "public-ai-reject" : "clear-confirm-no"));
         player.openInventory(inv);
     }
 
-    private static ItemStack button(McAI plugin, Material material, String key) {
+    private static ItemStack button(LanguageManager.Messages lang, Material material, String key) {
         ItemStack item = new ItemStack(material);
         ItemMeta meta = item.getItemMeta();
-        meta.setDisplayName(plugin.languageManager.get(key));
-        meta.setLore(List.of(plugin.languageManager.get("public-ai-gui-lore")));
+        meta.setDisplayName(lang.get(key));
+        meta.setLore(List.of(lang.get("public-ai-gui-lore")));
         item.setItemMeta(meta);
         return item;
     }

@@ -12,6 +12,10 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.*;
 import java.lang.reflect.Method;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 
 /** Owns the single public conversation. State locks never encompass external I/O. */
 public final class PublicAiManager {
@@ -214,7 +218,7 @@ public final class PublicAiManager {
         if (question.isBlank()) { tell(sender, "public-ai-usage"); return; }
         int limit = player == null ? 0 : plugin.economyManager.getGroupConfig(player).maxQuestionLength;
         if (limit > 0 && question.length() > limit) {
-            sender.sendMessage(plugin.languageManager.get("question-too-long", "limit", String.valueOf(limit))); return;
+            sender.sendMessage(plugin.languageManager.get(sender, "question-too-long", "limit", String.valueOf(limit))); return;
         }
         var profile = current.profile();
         if (plugin.getConfig().getConfigurationSection("ai.adapters." + profile.providerName()) == null
@@ -268,7 +272,7 @@ public final class PublicAiManager {
             if (charge != null) pendingRefunds.put(token, new PendingCharge(charge, current.cost()));
         }
         java.util.function.BooleanSupplier valid = () -> deliveryValid(session);
-        dispatch(plugin.languageManager.get("public-ai-question", "player", name, "question", question), null, null, valid);
+        dispatch(new Message("public-ai-question", "player", name, "question", question), null, null, valid);
         PublicStream stream = current.profile().streamingEnabled() ? new PublicStream(current, token, session, asker) : null;
         try {
             plugin.schedulerAdapter.runAsync(() -> {
@@ -276,25 +280,26 @@ public final class PublicAiManager {
                 ConversationTitleService.Claim title = null;
                 try {
                     var profile = current.profile();
-                    int titleLength = plugin.getConfig().getInt("ai.sessions.title.max-length", 28);
-                    if (active(token, session) && plugin.getConfig().getBoolean("ai.sessions.title.enabled", true)) {
-                        title = plugin.titles.claim(ConversationOwner.publicAi(), databaseId, question, titleLength).join();
-                    }
+                    var titleSettings = ConversationTitleService.Settings.read(plugin.getConfig());
                     ApiAdapter.AdapterResponse response = plugin.chatManager.callApi(profile, memory, prompt,
-                            stream == null ? null : stream::accept, () -> active(token, session), title != null);
+                            stream == null ? null : stream::accept, () -> active(token, session));
                     ChatManager.requireAccepted(response);
                     if (response.completionStatus() == ApiAdapter.CompletionStatus.REFUSED && (response.content() == null || response.content().isBlank()))
                         response = new ApiAdapter.AdapterResponse(ChatManager.visibleContent(response), response.reasoning(), response.cacheUsage(), response.reasoningSignature(), response.contentBlocks(), response.completionStatus(), response.finishReason(), response.tokenUsage(), response.generatedTitle(), response.providerMetadataJson());
                     if (response.content() == null || response.content().isBlank()) throw new IOException("Empty public answer");
                     completeRequest(token, session, databaseId, current, prompt, response, stream, console);
-                    plugin.titles.generate(title, profile.providerName(), profile.adapter(), profile.baseUrl(),
-                            profile.apiKey(), profile.model(), question, response.content(), response.generatedTitle(),
-                            titleLength, plugin.getConfig().getInt("ai.sessions.title.max-output-tokens", 64));
+                    if (active(token, session) && titleSettings.enabled()) {
+                        title = plugin.titles.claim(ConversationOwner.publicAi(), databaseId, question, titleSettings.maxLength()).join();
+                    }
+                    if (title != null) plugin.titles.generate(title, titleSettings, new ConversationTitleService.Target(
+                            profile.providerName(), profile.adapter(), profile.baseUrl(), profile.apiKey(), profile.model()),
+                            question, response.content());
                     success = true;
                 } catch (Exception error) {
                     if (stream != null) stream.abort();
                     if (active(token, session)) broadcastToAll(error instanceof ChatManager.ResponseStatusException state
-                            ? "AI response: " + state.status : plugin.languageManager.get("public-ai-request-failed"), null);
+                            ? new Message("api-response-status", "status", state.status.name())
+                            : new Message("public-ai-request-failed"), null);
                 } finally {
                     if (!success) {
                         plugin.titles.finish(title, "");
@@ -337,9 +342,10 @@ public final class PublicAiManager {
         String summary = publicSummary(current, response.reasoning());
         if (stream != null) stream.finish();
         deliverResult(plugin.schedulerAdapter, () -> deliveryValid(session), console,
-                summary == null || summary.isBlank() || "none".equals(current.display()) ? null : plugin.languageManager.get("public-ai-summary", "text", summary),
-                plugin.languageManager.get("public-ai-answer", "text", response.content()),
-                message -> dispatch(message, null, null, () -> deliveryValid(session)));
+                summary == null || summary.isBlank() || "none".equals(current.display()) ? null : new Message("public-ai-summary", "text", summary),
+                new Message("public-ai-answer", "text", response.content()),
+                message -> dispatch(message, null, null, () -> deliveryValid(session)),
+                message -> message.render(plugin.languageManager, console));
         if (checkHistoryLimit()) handleHistoryLimit();
     }
 
@@ -361,15 +367,15 @@ public final class PublicAiManager {
                 || thinkingEventAllowed(profile, delta.type())) bars.accept(delta);
     }
 
-    static void deliverResult(SchedulerAdapter scheduler, java.util.function.BooleanSupplier valid,
-            org.bukkit.command.ConsoleCommandSender console, String summary, String answer,
-            java.util.function.Consumer<String> broadcast) {
+    static <T> void deliverResult(SchedulerAdapter scheduler, java.util.function.BooleanSupplier valid,
+            org.bukkit.command.ConsoleCommandSender console, T summary, T answer,
+            java.util.function.Consumer<T> broadcast, Function<T, String> renderConsole) {
         if (!valid.getAsBoolean()) return;
-        if (summary != null && !summary.isBlank()) broadcast.accept(summary);
+        if (summary != null) broadcast.accept(summary);
         broadcast.accept(answer);
         // Direct response to the initiating console is independent of player chat logging.
         if (console != null) scheduler.runGlobalTask(() -> {
-            if (valid.getAsBoolean()) console.sendMessage(answer);
+            if (valid.getAsBoolean()) console.sendMessage(renderConsole.apply(answer));
         });
     }
 
@@ -463,7 +469,7 @@ public final class PublicAiManager {
             if (stopped || decisionId != decision || decisionState != DecisionState.PENDING) return;
             reset = changeSession(null, false);
         }
-        reset.thenAccept(ref -> broadcastToAll(plugin.languageManager.get("public-ai-session-reset"), null));
+        reset.thenAccept(ref -> broadcastToAll(new Message("public-ai-session-reset"), null));
     }
 
     private void lockSession(long decision, String key) {
@@ -475,27 +481,33 @@ public final class PublicAiManager {
             decisionAdmins.clear();
             plugin.sessions.setLocked(ConversationOwner.publicAi(), true).whenComplete((ignored, error) -> {
                 if (error != null) plugin.getLogger().warning(plugin.languageManager.get("public-ai-save-failed"));
-                else broadcastToAll(plugin.languageManager.get(key), null);
+                else broadcastToAll(new Message(key), null);
             });
         }
     }
     void onDecisionTimeout(long decision) { lockSession(decision, "public-ai-decision-timeout"); }
 
-    private void tell(org.bukkit.command.CommandSender sender, String key) { sender.sendMessage(plugin.languageManager.get(key)); }
+    private void tell(org.bukkit.command.CommandSender sender, String key) { sender.sendMessage(plugin.languageManager.get(sender, key)); }
 
     private boolean deliveryValid(long session) {
         synchronized (stateLock) { return !stopped && session == sessionId; }
     }
 
-    private record Delivery(String message, UUID only, UUID excluded, java.util.function.BooleanSupplier valid) {}
+    private record Message(String key, String... placeholders) {
+        String render(LanguageManager language, CommandSender recipient) {
+            return language.get(recipient, key, placeholders);
+        }
+    }
+
+    private record Delivery(Message message, UUID only, UUID excluded, java.util.function.BooleanSupplier valid) {}
     private final java.util.Queue<Delivery> deliveries = new ConcurrentLinkedQueue<>();
     private final java.util.concurrent.atomic.AtomicBoolean dispatchScheduled = new java.util.concurrent.atomic.AtomicBoolean();
 
-    private void broadcastToAll(String message, UUID excludedPlayer) {
+    private void broadcastToAll(Message message, UUID excludedPlayer) {
         dispatch(message, null, excludedPlayer, () -> !stopped);
     }
 
-    private void dispatch(String message, UUID only, UUID excluded, java.util.function.BooleanSupplier valid) {
+    private void dispatch(Message message, UUID only, UUID excluded, java.util.function.BooleanSupplier valid) {
         if (stopped) return;
         deliveries.offer(new Delivery(message, only, excluded, valid));
         scheduleDispatch();
@@ -525,7 +537,7 @@ public final class PublicAiManager {
                             UUID id = recipient.getUniqueId();
                             for (Delivery delivery : batch) {
                                 if (delivery.valid().getAsBoolean() && (delivery.only() == null || delivery.only().equals(id))
-                                        && !id.equals(delivery.excluded())) recipient.sendMessage(delivery.message());
+                                        && !id.equals(delivery.excluded())) recipient.sendMessage(delivery.message().render(plugin.languageManager, recipient));
                             }
                         } finally { completed.run(); }
                     }, completed);
@@ -552,7 +564,7 @@ public final class PublicAiManager {
     static final class PublicBossBars {
         private final SchedulerAdapter scheduler;
         private final java.util.function.BooleanSupplier valid;
-        private final java.util.function.Function<String, String> labels;
+        private final BiFunction<Player, String, String> labels;
         private final UUID only;
         private final java.util.Map<org.bukkit.entity.Player, net.kyori.adventure.bossbar.BossBar> bars = new ConcurrentHashMap<>();
         private volatile String preview = "";
@@ -560,7 +572,7 @@ public final class PublicAiManager {
         private volatile boolean closed;
 
         PublicBossBars(SchedulerAdapter scheduler, java.util.function.BooleanSupplier valid,
-                java.util.function.Function<String, String> labels, UUID only) {
+                BiFunction<Player, String, String> labels, UUID only) {
             this.scheduler = scheduler; this.valid = valid; this.labels = labels; this.only = only;
         }
         synchronized void accept(AiStreamClient.Delta delta) {
@@ -586,7 +598,7 @@ public final class PublicAiManager {
                                 || (only != null && !only.equals(player.getUniqueId()))) return;
                         try {
                             boolean answer = answering;
-                            String title = org.bukkit.ChatColor.stripColor(labels.apply(answer ? "stream-answer-title" : "stream-thinking-title"));
+                            String title = org.bukkit.ChatColor.stripColor(labels.apply(player, answer ? "stream-answer-title" : "stream-thinking-title"));
                             var name = net.kyori.adventure.text.Component.text(title + (preview.isEmpty() ? "" : " · " + preview));
                             var bar = bars.get(player);
                             var color = answer ? net.kyori.adventure.bossbar.BossBar.Color.BLUE : net.kyori.adventure.bossbar.BossBar.Color.PURPLE;

@@ -26,13 +26,19 @@ public class ChatInputListener implements Listener {
             String inputType = plugin.waitingInputType.remove(player.getUniqueId());
             if (inputType == null) return;
 
+            if ("session-rename".equals(inputType)) {
+                var rename = plugin.sessionRenameInputs.remove(player.getUniqueId());
+                if (rename != null) rename.accept(message);
+                return;
+            }
+
             if (message.equalsIgnoreCase("c")
                     || message.equalsIgnoreCase("cancel")
                     || message.equals("取消")) {
                 plugin.selectedChatMode.remove(player.getUniqueId());
                 plugin.isProMode.remove(player.getUniqueId());
-                player.sendMessage(plugin.languageManager.get("prefix")
-                        + plugin.languageManager.get("buy".equals(inputType)
+                player.sendMessage(plugin.languageManager.get(player, "prefix")
+                        + plugin.languageManager.get(player, "buy".equals(inputType)
                         ? "buy-input-cancelled" : "chat-input-cancelled"));
                 return;
             }
@@ -43,13 +49,13 @@ public class ChatInputListener implements Listener {
             }
             if (!"chat".equals(inputType) || message.isBlank()) return;
             if (!player.hasPermission("mcai.use")) {
-                player.sendMessage(plugin.languageManager.get("no-permission"));
+                player.sendMessage(plugin.languageManager.get(player, "no-permission"));
                 return;
             }
             String mode = plugin.selectedChatMode.getOrDefault(player.getUniqueId(), "normal");
             if (!plugin.economyManager.performPreChecks(player, message, mode)) return;
             plugin.soundManager.playThinkingStart(player);
-            player.sendMessage(plugin.languageManager.get("thinking"));
+            player.sendMessage(plugin.languageManager.get(player, "thinking"));
             plugin.chatManager.askPlayer(player, message, mode);
         });
     }

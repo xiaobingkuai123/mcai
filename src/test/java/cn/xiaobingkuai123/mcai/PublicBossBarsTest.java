@@ -27,7 +27,7 @@ class PublicBossBarsTest {
     @Test void allUsesSeparateBarsNoDeltaChatAndCleansEveryRecipient() {
         var scheduler = new PlayerStreamOutputTest.Scheduler();
         var a = new Recipient(); var b = new Recipient();
-        var bars = new PublicAiManager.PublicBossBars(scheduler, () -> true, k -> k, null);
+        var bars = new PublicAiManager.PublicBossBars(scheduler, () -> true, (viewer, key) -> key, null);
         bars.accept(new AiStreamClient.Delta("summary", ""));
         bars.refresh(List.of(a.player,b.player)); scheduler.run();
         assertEquals(1,a.shown.size()); assertEquals(1,b.shown.size());
@@ -42,7 +42,7 @@ class PublicBossBarsTest {
         var scheduler = new PlayerStreamOutputTest.Scheduler();
         var a=new Recipient(); var b=new Recipient();
         Object privateBar=new Object(); a.shown.add(privateBar);
-        var bars=new PublicAiManager.PublicBossBars(scheduler,()->true,k->k,a.id);
+        var bars=new PublicAiManager.PublicBossBars(scheduler,()->true,(viewer,key)->key,a.id);
         bars.refresh(List.of(a.player,b.player)); scheduler.run();
         assertEquals(2,a.shown.size()); assertTrue(b.shown.isEmpty());
         bars.close(); scheduler.run();
@@ -52,7 +52,7 @@ class PublicBossBarsTest {
     @Test void reasoningPreviewCannotReplaceAnswerAndInvalidatedOutputStopsUpdating() {
         var scheduler=new PlayerStreamOutputTest.Scheduler();
         var recipient=new Recipient(); var active=new AtomicBoolean(true);
-        var bars=new PublicAiManager.PublicBossBars(scheduler,active::get,k->k,null);
+        var bars=new PublicAiManager.PublicBossBars(scheduler,active::get,(viewer,key)->key,null);
         bars.accept(new AiStreamClient.Delta("summary","")); bars.refresh(List.of(recipient.player)); scheduler.run();
         var bar=(net.kyori.adventure.bossbar.BossBar)recipient.shown.iterator().next();
         bars.accept(new AiStreamClient.Delta("","answer")); bars.refresh(List.of(recipient.player)); scheduler.run();

@@ -341,6 +341,7 @@ public final class ConversationRepository implements AutoCloseable {
             long sequence = one(db, "SELECT COALESCE(MAX(sequence),0) FROM messages WHERE conversation_id=?",
                     rs -> rs.getLong(1), id);
             for (ConversationHistory.Message message : snapshot) {
+                ProviderResponseMetadata.requireWithinLimit(message.providerMetadataJson());
                 update(db, """
                         INSERT INTO messages(conversation_id, sequence, role, content, provider, protocol,
                             provider_metadata_json, block_type, signature, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)
@@ -376,6 +377,25 @@ public final class ConversationRepository implements AutoCloseable {
             }
             return update(db, "UPDATE conversations SET title=?, title_status=? WHERE id=? AND title_status='GENERATING'",
                     title, status, id) == 1;
+        });
+    }
+
+    static final int MAX_SESSION_NAME = 64;
+
+    static boolean validSessionName(String name) {
+        return name != null && !name.isBlank() && name.codePointCount(0, name.length()) <= MAX_SESSION_NAME
+                && name.codePoints().noneMatch(c -> Character.isISOControl(c) || c == 0xA7
+                || Character.getType(c) == Character.FORMAT || Character.getType(c) == Character.SURROGATE
+                || Character.getType(c) == Character.LINE_SEPARATOR || Character.getType(c) == Character.PARAGRAPH_SEPARATOR);
+    }
+
+    CompletableFuture<ConversationRef> renameConversation(ConversationOwner owner, long id, String name) {
+        if (!validSessionName(name)) return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid session name"));
+        return write(db -> {
+            require(db, owner, id);
+            update(db, "UPDATE conversations SET title=?, title_status='READY', updated_at=? WHERE id=?",
+                    name.strip(), System.currentTimeMillis(), id);
+            return require(db, owner, id);
         });
     }
 

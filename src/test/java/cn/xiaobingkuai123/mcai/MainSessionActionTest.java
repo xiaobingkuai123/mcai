@@ -14,15 +14,15 @@ class MainSessionActionTest {
         assertEquals(List.of(LIST, CREATE, SERVER, CLEAR), visible(true, true));
         assertEquals(List.of(SERVER), visible(false, true));
         assertTrue(visible(false, false).isEmpty());
-        assertSame(LIST, click(14, Material.BOOK, true, false));
-        assertSame(CREATE, click(16, Material.WRITABLE_BOOK, true, false));
-        assertSame(SERVER, click(20, Material.COMPASS, false, true));
-        assertSame(CLEAR, click(22, Material.BARRIER, true, false));
-        assertNull(click(20, Material.COMPASS, true, false));
-        assertNull(click(14, Material.BOOK, false, true));
-        assertNull(click(16, Material.BOOK, true, true));
-        for (int reserved : List.of(0, 8, 10, 12, 24)) {
-            assertTrue(visible(true, true).stream().noneMatch(action -> action.slot == reserved));
-        }
+        assertSame(LIST, click(14, Material.BOOK, true, false, false));
+        assertSame(CREATE, click(16, Material.WRITABLE_BOOK, true, false, true));
+        assertSame(SERVER, click(20, Material.COMPASS, false, true, true));
+        assertSame(CLEAR, click(22, Material.BARRIER, true, false, true));
+        assertSame(SERVER, click(21, Material.COMPASS, false, true, false));
+        assertSame(CLEAR, click(23, Material.BARRIER, true, false, false));
+        assertNull(click(20, Material.COMPASS, true, false, true));
+        assertNull(click(14, Material.BOOK, false, true, true));
+        assertNull(click(16, Material.BOOK, true, true, true));
+        assertNull(click(24, Material.BLACK_STAINED_GLASS_PANE, true, true, false));
     }
 }

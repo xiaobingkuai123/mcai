@@ -1,105 +1,105 @@
 package cn.xiaobingkuai123.mcai;
 
 import org.bukkit.ChatColor;
+import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Player;
 
-import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TreeSet;
+import java.util.jar.JarFile;
 
 public class LanguageManager {
-    private static final String DEFAULT_LANGUAGE = "zh_CN";
+    private static final String AUTO = "auto";
     private static final String LANGUAGE_ID_PATTERN = "[A-Za-z0-9_-]+";
 
     private final McAI plugin;
-    private volatile Map<String, FileConfiguration> languageConfigs = Map.of();
-    private volatile String currentLanguage = DEFAULT_LANGUAGE;
+    private record Languages(String mode, String defaultLanguage, Map<String, FileConfiguration> files) {}
+    private volatile Languages languages = new Languages(AUTO, "", Map.of());
 
     public LanguageManager(McAI plugin) {
         this.plugin = plugin;
         reload();
     }
 
-    /** Loads only the configured language file; zh_CN is the fallback for missing or invalid language files. */
     public synchronized void reload() {
-        String requestedLanguage = plugin.getConfig().getString("language", DEFAULT_LANGUAGE);
-        if (!isValidLanguageId(requestedLanguage)) {
-            plugin.getLogger().warning("Invalid language identifier; using " + DEFAULT_LANGUAGE + ".");
-            requestedLanguage = DEFAULT_LANGUAGE;
+        Path directory = plugin.getDataFolder().toPath().resolve("lang");
+        var filenames = new TreeSet<String>();
+        try (var jar = new JarFile(plugin.pluginFile())) {
+            jar.stream().map(entry -> entry.getName()).filter(name -> name.startsWith("lang/"))
+                    .map(name -> name.substring(5)).filter(LanguageManager::isLanguageFile).forEach(filenames::add);
+        } catch (IOException error) {
+            plugin.getLogger().warning("Unable to list packaged language files: " + error.getMessage());
         }
-
-        Map<String, FileConfiguration> loadedConfigs = new HashMap<>();
-        FileConfiguration fallback = loadLanguageFile(DEFAULT_LANGUAGE);
-        if (fallback != null) {
-            loadedConfigs.put(DEFAULT_LANGUAGE, fallback);
-        } else {
-            plugin.getLogger().severe("Critical: Unable to load default language file '" + DEFAULT_LANGUAGE + ".yml'");
+        var configs = new HashMap<String, FileConfiguration>();
+        for (String filename : filenames) {
+            try (var resource = plugin.getResource("lang/" + filename)) {
+                if (resource == null) continue;
+                byte[] bytes = resource.readAllBytes();
+                configs.put(fileId(filename), parseLanguage(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)));
+                Path file = directory.resolve(filename);
+                if (Files.notExists(file)) {
+                    Files.createDirectories(directory);
+                    Files.write(file, bytes, java.nio.file.StandardOpenOption.CREATE_NEW);
+                }
+            } catch (IOException | InvalidConfigurationException error) {
+                plugin.getLogger().warning("Unable to load packaged language file " + filename + ": " + error.getMessage());
+            }
         }
-
-        FileConfiguration selected = requestedLanguage.equals(DEFAULT_LANGUAGE)
-                ? fallback : loadLanguageFile(requestedLanguage);
-        if (selected == null) {
-            plugin.getLogger().warning("Language file '" + requestedLanguage
-                    + ".yml' is missing or invalid; using " + DEFAULT_LANGUAGE + ".");
-            requestedLanguage = DEFAULT_LANGUAGE;
-            selected = fallback;
+        if (Files.isDirectory(directory)) {
+            try (var files = Files.list(directory)) {
+                for (Path file : files.filter(Files::isRegularFile).sorted().toList()) {
+                    String filename = file.getFileName().toString();
+                    if (!isLanguageFile(filename)) continue;
+                    try {
+                        var config = parseLanguage(Files.readString(file));
+                        config.setDefaults(configs.getOrDefault(fileId(filename), new YamlConfiguration()));
+                        configs.put(fileId(filename), config);
+                    } catch (IOException | InvalidConfigurationException error) {
+                        plugin.getLogger().warning("Unable to load language file " + filename + ": " + error.getMessage());
+                    }
+                }
+            } catch (IOException error) {
+                plugin.getLogger().warning("Unable to list language files: " + error.getMessage());
+            }
         }
-        if (selected != null) {
-            loadedConfigs.put(requestedLanguage, selected);
-        } else if (fallback != null) {
-            loadedConfigs.put(requestedLanguage, fallback);
+        String mode = normalize(plugin.getConfig().getString("language", AUTO).strip());
+        String defaultLanguage = normalize(plugin.getConfig().getString("default-language", "").strip());
+        if (!configs.containsKey(defaultLanguage)) {
+            plugin.getLogger().warning("The default-language setting must name an available language file.");
         }
-
-        languageConfigs = Map.copyOf(loadedConfigs);
-        currentLanguage = requestedLanguage;
+        if (!AUTO.equals(mode) && !configs.containsKey(mode)) {
+            plugin.getLogger().warning("Configured player language file was not found. Using default-language.");
+        }
+        languages = new Languages(mode, defaultLanguage, Map.copyOf(configs));
     }
 
-    private FileConfiguration loadLanguageFile(String language) {
-        String resourcePath = "lang/" + language + ".yml";
-        File languageDirectory = new File(plugin.getDataFolder(), "lang");
-        File languageFile = new File(languageDirectory, language + ".yml");
+    private static boolean isLanguageFile(String filename) {
+        return filename.endsWith(".yml") && isValidLanguageId(filename.substring(0, filename.length() - 4))
+                && !AUTO.equals(fileId(filename));
+    }
 
-        if (!languageFile.isFile()) {
-            try (InputStream resource = plugin.getResource(resourcePath)) {
-                if (resource == null) {
-                    return null;
-                }
-                Files.createDirectories(languageDirectory.toPath());
-                plugin.saveResource(resourcePath, false);
-            } catch (IOException | IllegalArgumentException e) {
-                plugin.getLogger().warning("Unable to create language file '" + language
-                        + ".yml': " + e.getMessage());
-                return null;
-            }
-        }
+    private static String fileId(String filename) {
+        return normalize(filename.substring(0, filename.length() - 4));
+    }
 
-        FileConfiguration config;
-        try {
-            config = parseLanguage(Files.readString(languageFile.toPath(), StandardCharsets.UTF_8));
-        } catch (IOException | InvalidConfigurationException e) {
-            plugin.getLogger().warning("Unable to load language file '" + language
-                    + ".yml': " + e.getMessage());
-            return null;
-        }
+    private static String normalize(String id) {
+        return id == null ? "" : id.replace('-', '_').toLowerCase(Locale.ROOT);
+    }
 
-        // Packaged defaults fill missing keys while retaining server-side edits.
-        try (InputStream defaults = plugin.getResource(resourcePath)) {
-            if (defaults != null) {
-                FileConfiguration defaultsConfig = parseLanguage(
-                        new String(defaults.readAllBytes(), StandardCharsets.UTF_8));
-                config.setDefaults(defaultsConfig);
-            }
-        } catch (IOException | InvalidConfigurationException e) {
-            plugin.getLogger().warning("Unable to load packaged defaults for language '"
-                    + language + "': " + e.getMessage());
-        }
-        return config;
+    static String message(Map<String, FileConfiguration> files, String mode, String defaultLanguage, String locale, boolean player, String key) {
+        var selected = player ? files.get(AUTO.equals(mode) ? normalize(locale) : mode) : null;
+        var fallback = files.get(defaultLanguage);
+        String text = selected == null ? null : selected.getString(key);
+        if (text == null) text = fallback == null ? key : fallback.getString(key, key);
+        return ChatColor.translateAlternateColorCodes('&', text);
     }
 
     static FileConfiguration parseLanguage(String yaml) throws InvalidConfigurationException {
@@ -120,18 +120,34 @@ public class LanguageManager {
         return language != null && language.matches(LANGUAGE_ID_PATTERN);
     }
 
-    public String get(String key) {
-        Map<String, FileConfiguration> configs = languageConfigs;
-        FileConfiguration config = configs.get(currentLanguage);
-        if (config == null) {
-            config = configs.get(DEFAULT_LANGUAGE);
+    @FunctionalInterface
+    interface Messages {
+        String get(String key, String... placeholders);
+    }
+
+    Messages forRecipient(CommandSender recipient) {
+        var snapshot = languages;
+        String locale = null;
+        if (AUTO.equals(snapshot.mode()) && recipient instanceof Player player) {
+            if (plugin.isFloodgateEnabled() && plugin.isBedrockPlayer(player)) {
+                var bedrock = plugin.getFloodgateApi().getPlayer(player.getUniqueId());
+                if (bedrock != null) locale = bedrock.getLanguageCode();
+            }
+            if (locale == null || locale.isBlank()) locale = player.locale().toLanguageTag();
         }
-        String message = config == null ? key : config.getString(key, key);
-        return ChatColor.translateAlternateColorCodes('&', message);
+        String selectedLocale = locale;
+        return (key, placeholders) -> format(message(snapshot.files(), snapshot.mode(), snapshot.defaultLanguage(), selectedLocale, recipient instanceof Player, key), placeholders);
     }
 
     public String get(String key, String... placeholders) {
-        String message = get(key);
+        return forRecipient(null).get(key, placeholders);
+    }
+
+    String get(CommandSender recipient, String key, String... placeholders) {
+        return forRecipient(recipient).get(key, placeholders);
+    }
+
+    private static String format(String message, String[] placeholders) {
         for (int i = 0; i + 1 < placeholders.length; i += 2) {
             message = message.replace("{" + placeholders[i] + "}", placeholders[i + 1]);
         }

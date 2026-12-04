@@ -161,4 +161,39 @@ class ConversationRepositoryTest {
                 new ConversationHistory.Message("assistant", "Reasoning", 20, "thinking", "opaque", "anthropic", "messages", metadata),
                 new ConversationHistory.Message("assistant", "Answer", 20, "text", null, "anthropic", "messages", "{}"));
     }
+    @Test void structuredMetadataRoundTripAndOversizedReplayRollback() {
+        var raw = new com.google.gson.JsonObject();
+        raw.addProperty("diagnostics", "x".repeat(ProviderResponseMetadata.MAX_BYTES));
+        var replay = new com.google.gson.JsonObject();
+        replay.addProperty("signature", "opaque");
+        String encoded = ProviderResponseMetadata.encode("anthropic", "messages", raw, null, replay);
+        var parsed = com.google.gson.JsonParser.parseString(encoded).getAsJsonObject();
+        assertTrue(parsed.get("truncated").getAsBoolean());
+        assertFalse(parsed.has("raw_response"));
+        assertEquals(replay, parsed.get("replay_payload"));
+        assertThrows(IllegalArgumentException.class,
+                () -> ProviderResponseMetadata.encode("anthropic", "messages", null, null, raw));
+        try (var db = repository(2, id -> 2)) {
+            var session = db.getActiveConversation(player).join();
+            db.appendRound(player, session.id(), round(encoded), "anthropic", "model").join();
+            assertThrows(CompletionException.class,
+                    () -> db.appendRound(player, session.id(), round(raw.toString()), "anthropic", "model").join());
+            assertEquals(round(encoded), db.loadMessages(player, session.id()).join());
+        }
+    }
+
+    @Test void renameValidatesNameAndOwnerWithoutChangingActiveSession() {
+        try (var db = repository(2, id -> 2)) {
+            var first = db.getActiveConversation(player).join();
+            var foreign = db.getActiveConversation(other).join();
+            assertThrows(CompletionException.class, () -> db.renameConversation(player, foreign.id(), "Private").join());
+            assertThrows(CompletionException.class, () -> db.renameConversation(player, first.id(), " ").join());
+            assertThrows(CompletionException.class, () -> db.renameConversation(player, first.id(), "x".repeat(65)).join());
+            assertEquals(first, db.getActiveConversation(player).join());
+            var renamed = db.renameConversation(player, first.id(), "A new title").join();
+            assertEquals("A new title", renamed.title());
+            assertEquals(first.id(), renamed.id());
+            assertEquals(foreign, db.getActiveConversation(other).join());
+        }
+    }
 }

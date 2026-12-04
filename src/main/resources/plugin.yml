@@ -1,5 +1,5 @@
 name: McAI
-version: 1.0.2
+version: ${project.version}
 author: xiaobingkuai123
 main: cn.xiaobingkuai123.mcai.McAI
 api-version: '1.21'

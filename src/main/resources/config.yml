@@ -10,8 +10,10 @@
 # 使用 /ai reload 重载。校验失败时继续使用上一次有效的配置。
 # --------------------------------
 
-# 消息语言可选择 zh_CN 或 en_US。缓存日志始终使用双语。
-language: "zh_CN"
+# auto 按客户端语言匹配 lang/ 下的文件。也可填写不含 .yml 的文件名，为玩家指定语言。
+language: "auto"
+# 默认语言文件名（不含 .yml）。用于玩家语言文件或翻译缺失时，也用于控制台和日志。
+default-language: "en_US"
 
 # AI 连接与对话
 ai:
@@ -29,7 +31,7 @@ ai:
       top-p: 1.0
       # 全局流式开关。私人或公共对话的流式开关也需开启。
       streaming: true
-      # 以双语记录缓存命中和未命中的统计信息。
+      # 使用所选语言记录缓存命中和未命中的统计信息。
       # 关闭后只隐藏缓存日志，缓存和 Token 用量统计仍然启用。
       log-cache-usage: true
 
@@ -89,14 +91,27 @@ ai:
 
   # 会话存储、标题与上下文设置
   sessions:
+    # 会话列表、详情和列表指令的显示设置。
+    display:
+      # all：向所有有权查看会话的玩家显示最近厂商和模型。
+      # none：对所有人隐藏。admin-only：仅向有 mcai.admin 权限的玩家显示。
+      provider-model: "all"
+      # 标题状态的显示权限。可选 all（所有查看者）、none（隐藏）、admin-only（仅 mcai.admin）。
+      title-status: "all"
+      # auto 使用服务器 JVM 的默认时区。
+      # 可填写具体时区，如 Asia/Shanghai、America/New_York 或 +08:00。
+      time-zone: "auto"
     database:
       # 相对于插件数据目录的 SQLite 文件路径。
       file: "sessions.db"
       # 写入遇到数据库锁时等待的毫秒数。
       busy-timeout-ms: 5000
     title:
-      # 首轮后自动生成标题。
-      enabled: true
+      # 首轮保存后生成标题。deepseek 使用 ai.adapters.deepseek 连接单独生成。
+      # same-model 使用当前对话的模型单独生成。none 保留本地化的「新对话」名称。
+      mode: "same-model"
+      # 仅用于 deepseek 模式。标题请求会把首轮问题和回答发送给配置的 DeepSeek 连接。
+      deepseek-model: "deepseek-flash"
       # 标题最大 Unicode 码点数。
       max-length: 28
       # 标题请求的最大输出 Token 数。
@@ -302,6 +317,26 @@ permissions:
 
 # 交互音效
 sounds:
+  session-open:
+    sound: "UI_BUTTON_CLICK"
+    volume: 0.4
+    pitch: 1.1
+  session-create:
+    sound: "BLOCK_NOTE_BLOCK_CHIME"
+    volume: 0.5
+    pitch: 1.2
+  session-switch:
+    sound: "ITEM_BOOK_PAGE_TURN"
+    volume: 0.5
+    pitch: 1.0
+  session-delete:
+    sound: "BLOCK_GRINDSTONE_USE"
+    volume: 0.4
+    pitch: 0.8
+  session-rename:
+    sound: "UI_BUTTON_CLICK"
+    volume: 0.4
+    pitch: 1.3
   # 启用交互音效。
   enabled: true
   # 全局音量系数，与每个音效的音量相乘。

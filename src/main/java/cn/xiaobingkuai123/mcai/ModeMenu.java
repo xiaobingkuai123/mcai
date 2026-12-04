@@ -15,7 +15,7 @@ public class ModeMenu {
     }
 
     public void open() {
-        LanguageManager lang = plugin.languageManager;
+        var lang = plugin.languageManager.forRecipient(viewer);
         Inventory inventory = Bukkit.createInventory(new ModeMenuHolder(), 9, lang.get("mode-title"));
         ItemStack glass = new ItemStack(Material.BLACK_STAINED_GLASS_PANE);
         ItemMeta glassMeta = glass.getItemMeta();

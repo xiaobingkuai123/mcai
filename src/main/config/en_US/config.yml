@@ -10,8 +10,10 @@
 # Reload with /ai reload; failed validation retains the previous valid settings.
 # --------------------------------
 
-# Message language: zh_CN or en_US are bundled; cache logs are always bilingual.
-language: "en_US"
+# auto matches each player's client locale to a file in lang/. Use a filename without .yml to set a fixed player language.
+language: "auto"
+# Language filename without .yml for the console, logs, and missing player language files or translations.
+default-language: "en_US"
 
 # AI connections and conversations
 ai:
@@ -29,7 +31,7 @@ ai:
       top-p: 1.0
       # Global streaming switch; the private/public streaming switch must also be enabled.
       streaming: true
-      # Log bilingual cache statistics, including cache hits and misses.
+      # Log cache statistics, including hits and misses, in the selected language.
       # Disabling this hides cache logs only; caching and Token Usage reporting remain enabled.
       log-cache-usage: true
 
@@ -89,14 +91,27 @@ ai:
 
   # Session storage, titles, and context settings.
   sessions:
+    # Display settings for session lists, details, and the session list command.
+    display:
+      # all: show the last provider and model to anyone allowed to view the session.
+      # none: hide both fields for everyone. admin-only: show them only to viewers with mcai.admin.
+      provider-model: "all"
+      # Title status visibility: all viewers, none, or admin-only (mcai.admin).
+      title-status: "all"
+      # auto uses the server JVM's default time zone.
+      # You can specify a zone such as Asia/Shanghai, America/New_York, or +08:00.
+      time-zone: "auto"
     database:
       # SQLite file path relative to the plugin data directory.
       file: "sessions.db"
       # Time in milliseconds to wait for a database lock.
       busy-timeout-ms: 5000
     title:
-      # Generate a title automatically after the first turn.
-      enabled: true
+      # Generate a title after saving the first turn. deepseek uses the ai.adapters.deepseek connection.
+      # same-model uses the current chat model. none keeps the localized New Conversation name.
+      mode: "same-model"
+      # Only used in deepseek mode. The title request sends the first question and answer to that connection.
+      deepseek-model: "deepseek-flash"
       # Maximum title length in Unicode code points.
       max-length: 28
       # Maximum output tokens for title requests.
@@ -302,6 +317,26 @@ permissions:
 
 # Interaction sounds
 sounds:
+  session-open:
+    sound: "UI_BUTTON_CLICK"
+    volume: 0.4
+    pitch: 1.1
+  session-create:
+    sound: "BLOCK_NOTE_BLOCK_CHIME"
+    volume: 0.5
+    pitch: 1.2
+  session-switch:
+    sound: "ITEM_BOOK_PAGE_TURN"
+    volume: 0.5
+    pitch: 1.0
+  session-delete:
+    sound: "BLOCK_GRINDSTONE_USE"
+    volume: 0.4
+    pitch: 0.8
+  session-rename:
+    sound: "UI_BUTTON_CLICK"
+    volume: 0.4
+    pitch: 1.3
   # Enable interaction sounds.
   enabled: true
   # Global volume multiplier, multiplied by each sound's volume.

@@ -46,6 +46,7 @@ public class PlayerQuitListener implements Listener {
         plugin.sessionViews.remove(playerId);
         plugin.rateLimiter.remove(playerId);
         plugin.waitingInputType.remove(playerId);
+        plugin.sessionRenameInputs.remove(playerId);
         plugin.selectedChatMode.remove(playerId);
         plugin.isProMode.remove(playerId);
     }

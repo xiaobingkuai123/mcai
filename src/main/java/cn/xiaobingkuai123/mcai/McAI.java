@@ -76,6 +76,7 @@ public class McAI extends JavaPlugin {
     final RequestRateLimiter rateLimiter = new RequestRateLimiter();
 
     final Map<UUID, String> waitingInputType = new ConcurrentHashMap<>();
+    final java.util.Map<UUID, java.util.function.Consumer<String>> sessionRenameInputs = new java.util.concurrent.ConcurrentHashMap<>();
     final Map<UUID, String> selectedChatMode = new ConcurrentHashMap<>();
     final Map<UUID, Boolean> isProMode = new ConcurrentHashMap<>();
 
@@ -164,6 +165,8 @@ public class McAI extends JavaPlugin {
         httpClient = null;
     }
 
+    java.io.File pluginFile() { return getFile(); }
+
     public static McAI getInstance() { return instance; }
     public Economy getEconomy() { return economy; }
     public FloodgateApi getFloodgateApi() { return floodgateApi; }
@@ -194,6 +197,8 @@ public class McAI extends JavaPlugin {
             }
             PublicAiManager.Settings.read(this);
             validateDisplayModes(nextModes);
+            SessionDisplay.zone(candidate, java.time.ZoneId.systemDefault());
+            ConversationTitleService.Settings.read(candidate);
         } catch (RuntimeException failure) {
             candidateConfiguration.remove();
             throw failure;

@@ -167,6 +167,41 @@ class ConversationTitleServiceTest {
         }
     }
 
+    @Test void configuredTitleModesRouteRequestsAndLeaveDisabledSessionsUntitled() throws Exception {
+        var config = new org.bukkit.configuration.file.YamlConfiguration();
+        var owner = ConversationOwner.console();
+        var captured = new CompletableFuture<Wire>();
+        var server = serve(200, "application/json", chat("Generated", false), captured);
+        try (var sessions = new ConversationRepository(data.toFile()); var http = HttpClient.newHttpClient();
+             var titles = new ConversationTitleService(sessions, () -> http, Logger.getAnonymousLogger())) {
+            var current = new ConversationTitleService.Target("openai", new OpenAIAdapter(5),
+                    url(server), "unused", "current-model");
+            String mode = "ai.sessions.title.mode";
+            assertSame(current, ConversationTitleService.Settings.read(config).target(current));
+            config.set(mode, "none");
+            var disabled = ConversationTitleService.Settings.read(config);
+            assertFalse(disabled.enabled());
+            var untouched = sessions.createConversation(owner).join();
+            titles.generate(null, disabled, current, "Question", "Answer");
+            assertEquals("NOT_STARTED", sessions.getConversation(owner, untouched.id()).join().titleStatus());
+            assertFalse(captured.isDone());
+
+            config.set(mode, "deepseek");
+            assertThrows(IllegalArgumentException.class, () -> ConversationTitleService.Settings.read(config));
+            config.set("ai.adapters.deepseek.base-url", url(server));
+            config.set("ai.adapters.deepseek.api-key", "test-key");
+            config.set("ai.sessions.title.deepseek-model", "title-model");
+            var settings = ConversationTitleService.Settings.read(config);
+            var claim = titles.claim(owner, untouched.id(), "Question", settings.maxLength()).join();
+            titles.generate(claim, settings, current, "Question", "Answer");
+            var request = captured.get(5, TimeUnit.SECONDS);
+            checkWire(request, "/chat/completions", "Authorization");
+            assertEquals("title-model", request.body().get("model").getAsString());
+            assertFalse(request.body().has("title"));
+            assertEquals("Generated", finished(sessions, owner, untouched.id(), "READY").title());
+        } finally { server.stop(0); }
+    }
+
     private static String chat(String title, boolean nativeTitle) {
         return "{\"id\":\"response-1\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\""
                 + (nativeTitle ? "Answer\",\"title\":\"" : "") + title + "\"}}]}";

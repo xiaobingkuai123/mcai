@@ -46,4 +46,23 @@ class EconomyRecordTest {
         section.set("max-context-rounds", -1);
         assertEquals(0, EconomyManager.groupConfig("default", section).maxHistory);
     }
+    @Test void sessionLimitsUseLivePermissionsAndRetainLastResolvedPerPlayer() {
+        var config = new org.bukkit.configuration.file.YamlConfiguration();
+        config.set("permissions.groups.default.max-sessions", 3);
+        config.set("permissions.groups.vip.max-sessions", 7);
+        config.set("permissions.groups.admin.max-sessions", 11);
+        var limits = new EconomyManager.SessionLimits();
+        var player = java.util.UUID.randomUUID();
+        var other = java.util.UUID.randomUUID();
+        assertEquals(3, limits.offline(player, config));
+        assertEquals(3, limits.online(other, config, ignored -> false).maxSessions);
+        assertEquals(7, limits.online(player, config, "mcai.group.vip"::equals).maxSessions);
+        assertEquals(7, limits.offline(player, config));
+        config.set("permissions.groups.vip.max-sessions", 9);
+        assertEquals(9, limits.online(player, config, "mcai.group.vip"::equals).maxSessions);
+        assertEquals(9, limits.offline(player, config));
+        assertEquals(3, limits.offline(other, config));
+        assertEquals(11, limits.online(player, config, ignored -> true).maxSessions);
+        assertEquals(3, limits.online(player, config, ignored -> false).maxSessions);
+    }
 }

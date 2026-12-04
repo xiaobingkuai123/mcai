@@ -66,7 +66,7 @@ render_menu() {
 }
 
 interactive_menu() {
-    local step=language language_index=0 mode_index=0 key sequence
+    local step=language language_index=1 mode_index=0 key sequence
     while true; do
         if [[ $step == language ]]; then
             render_menu "$step" "$language_index" "$language_index"

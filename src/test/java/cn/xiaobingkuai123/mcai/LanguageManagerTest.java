@@ -31,4 +31,16 @@ class LanguageManagerTest {
         assertThrows(InvalidConfigurationException.class,
                 () -> LanguageManager.parseLanguage("greeting: 42\n"));
     }
+    @Test
+    void configuredDefaultAppliesToMissingTranslationsAndConsole() throws Exception {
+        var files = java.util.Map.of(
+                "fr_ca", LanguageManager.parseLanguage("greeting: Bonjour\n"),
+                "de_de", LanguageManager.parseLanguage("greeting: Hallo\nother: Willkommen\n"));
+        assertEquals("Bonjour", LanguageManager.message(files, "auto", "de_de", "FR-ca", true, "greeting"));
+        assertEquals("Hallo", LanguageManager.message(files, "auto", "de_de", "it-IT", true, "greeting"));
+        assertEquals("Willkommen", LanguageManager.message(files, "auto", "de_de", "fr-CA", true, "other"));
+        assertEquals("Bonjour", LanguageManager.message(files, "fr_ca", "de_de", "de-DE", true, "greeting"));
+        assertEquals("Hallo", LanguageManager.message(files, "fr_ca", "de_de", null, false, "greeting"));
+        assertEquals("Hallo", LanguageManager.message(files, "auto", "de_de", null, false, "greeting"));
+    }
 }
