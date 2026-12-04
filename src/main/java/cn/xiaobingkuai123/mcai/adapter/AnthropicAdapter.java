@@ -1,5 +1,6 @@
 package cn.xiaobingkuai123.mcai.adapter;
 
+import cn.xiaobingkuai123.mcai.ProviderMetadataFilter;
 import com.google.gson.*;
 import java.net.URI;
 import java.net.http.HttpRequest;
@@ -7,6 +8,9 @@ import java.time.Duration;
 import java.util.List;
 
 public class AnthropicAdapter implements ApiAdapter {
+    @Override
+    public String protocolId() { return "messages"; }
+
     private final int timeoutSeconds;
     private final String apiVersion;
     public AnthropicAdapter(int timeoutSeconds) { this(timeoutSeconds, "2023-06-01"); }
@@ -20,7 +24,9 @@ public class AnthropicAdapter implements ApiAdapter {
     @Override public HttpRequest buildRequest(String baseUrl, String key, String model, List<Message> messages, ApiRequestOptions o) {
         JsonArray a = new JsonArray();
         StringBuilder system = new StringBuilder();
-        for (Message m : messages) {
+        for (Message original : messages) {
+            Message m = original.provider() == null && original.protocol() == null ? original
+                    : ProviderMetadataFilter.filter(original, "anthropic", protocolId());
             if ("system".equals(m.role())) {
                 if (!system.isEmpty()) system.append("\n\n");
                 system.append(m.content());
@@ -42,7 +48,12 @@ public class AnthropicAdapter implements ApiAdapter {
             }
             // Unsigned legacy reasoning cannot be replayed as an Anthropic thinking block.
             if ("thinking".equals(m.blockType()) && (m.signature() == null || m.signature().isBlank())) continue;
-            blocks.add(contentBlock(m));
+            JsonElement raw = JsonParser.parseString(m.providerMetadataJson());
+            if ("assistant".equals(role) && raw.isJsonArray() && !raw.getAsJsonArray().isEmpty()) {
+                blocks.addAll(raw.getAsJsonArray());
+            } else {
+                blocks.add(contentBlock(m));
+            }
         }
         JsonArray systemBlocks = new JsonArray();
         if (!system.isEmpty()) {
@@ -137,6 +148,6 @@ public class AnthropicAdapter implements ApiAdapter {
                 String value = block.get("text").getAsString(); content.append(value); saved.add(new Message("assistant", value));
             } else if ("redacted_thinking".equals(type)) saved.add(new Message("assistant", block.get("data").getAsString(), type));
         }
-        return new AdapterResponse(content.toString(), reasoning.isEmpty() ? null : reasoning.toString(), CacheUsageParser.parse(root), signature, saved, CompletionReasons.anthropic(reason), reason, TokenUsageParser.parse(root));
+        return new AdapterResponse(content.toString(), reasoning.isEmpty() ? null : reasoning.toString(), CacheUsageParser.parse(root), signature, saved, CompletionReasons.anthropic(reason), reason, TokenUsageParser.parse(root), null, blocks.toString());
     }
 }

@@ -5,8 +5,7 @@ main: cn.xiaobingkuai123.mcai.McAI
 api-version: '1.21'
 folia-supported: true
 softdepend: [Vault, floodgate, PlaceholderAPI]
-libraries:
-  - com.google.code.gson:gson:2.10.1
+libraries: ${mcai.plugin.libraries}
 commands:
   ai:
     description: AI对话

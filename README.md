@@ -141,7 +141,11 @@ Permission groups are matched in file order; the last matching group wins, with 
 
 ## Build and validation
 
-Using Java 21, run:
+With Java 21 and Maven, double-click `build.bat` on Windows or run `bash build.sh` on Linux or macOS. Use the Up and Down arrows and Enter to select the language of the `config.yml` comments, then choose how to load Gson and SQLite. The menus switch language as you highlight an option. Press B in the dependency menu to go back or Q to quit. The bundled option produces `target/mcai-<version>.jar`. The Paper/Folia download option produces `target/mcai-<version>-paper.jar` and resolves dependencies at server startup from the configured Maven Central mirror. Both variants use the same YAML settings. Keep the settings in both templates in sync when editing them.
+
+For automation, pass both selections, for example `build.bat en_US paper` or `bash build.sh en_US paper`. The first argument is `zh_CN` or `en_US`. The second is `bundled` or `paper`.
+
+For a standard bundled build with Chinese config comments, run:
 
 ```bash
 mvn clean verify

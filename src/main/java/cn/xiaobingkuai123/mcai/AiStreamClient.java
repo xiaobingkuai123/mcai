@@ -111,7 +111,7 @@ public final class AiStreamClient {
                         accumulator.content.toString(),
                         accumulator.reasoning.length() == 0 ? null : accumulator.reasoning.toString(),
                         accumulator.cacheUsage, accumulator.signature(), accumulator.blocks(), accumulator.completionStatus, accumulator.finishReason,
-                        TokenUsageParser.complete(accumulator.tokenUsage, accumulator.tokenUsage != null && accumulator.tokenUsage.complete())
+                        TokenUsageParser.complete(accumulator.tokenUsage, accumulator.tokenUsage != null && accumulator.tokenUsage.complete()), accumulator.generatedTitle, accumulator.metadata()
                 );
             } catch (IOException e) {
                 if (timedOut.get()) throw new HttpTimeoutException("AI stream timed out");
@@ -227,6 +227,9 @@ public final class AiStreamClient {
         }
         if (!parsed.isJsonObject()) throw new ProtocolException("Expected a stream JSON object");
         JsonObject root = parsed.getAsJsonObject();
+        accumulator.rawEvents.add(root.deepCopy());
+        if (adapter instanceof OpenAIResponsesAdapter && root.has("sequence_number")
+                && !accumulator.responseEvents.add(root.get("sequence_number").getAsLong())) return;
         String type = string(root, "type");
         try {
         ApiAdapter.CacheUsage usage = CacheUsageParser.parse(root);
@@ -267,6 +270,10 @@ public final class AiStreamClient {
         JsonObject delta = object(choice, "delta");
 
         if (delta != null) {
+            mergeChatDelta(accumulator.chatMessage, delta);
+            if (accumulator.adapter instanceof DeepSeekAdapter && accumulator.chatMessage.has("title")) {
+                accumulator.generatedTitle = string(accumulator.chatMessage, "title");
+            }
             String reasoning = string(delta, "reasoning_content");
             if (reasoning.isEmpty()) reasoning = string(delta, "reasoning");
             accumulator.emit(reasoning, string(delta, "content"));
@@ -280,10 +287,46 @@ public final class AiStreamClient {
         }
     }
 
+    private static void mergeChatDelta(JsonObject target, JsonObject delta) {
+        for (var entry : delta.entrySet()) {
+            String key = entry.getKey();
+            JsonElement value = entry.getValue();
+            if (value.isJsonNull()) continue;
+            if (java.util.Set.of("tool_calls", "server_tool_calls").contains(key) && value.isJsonArray()) {
+                JsonArray calls = array(target, key);
+                if (calls == null) { calls = new JsonArray(); target.add(key, calls); }
+                for (JsonElement next : value.getAsJsonArray()) {
+                    JsonObject call = next.getAsJsonObject().deepCopy();
+                    JsonElement indexField = call.remove("index");
+                    int index = indexField == null ? calls.size() : indexField.getAsInt();
+                    if (index < 0 || index > calls.size()) throw new IllegalArgumentException("Invalid streamed tool index");
+                    if (index == calls.size()) calls.add(new JsonObject());
+                    mergeChatDelta(calls.get(index).getAsJsonObject(), call);
+                }
+            } else if (value.isJsonObject()) {
+                JsonObject nested = object(target, key);
+                if (nested == null) { nested = new JsonObject(); target.add(key, nested); }
+                mergeChatDelta(nested, value.getAsJsonObject());
+            } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                    && java.util.Set.of("content", "reasoning_content", "refusal", "title", "arguments").contains(key)) {
+                target.addProperty(key, string(target, key) + value.getAsString());
+            } else {
+                target.add(key, value.deepCopy());
+            }
+        }
+    }
+
     private static void parseResponses(JsonObject root, String type, Accumulator accumulator) throws IOException {
         if ("response.output_item.added".equals(type) || "response.output_item.done".equals(type)) {
             JsonObject item = object(root,"item");
             if (item != null && string(item,"type").endsWith("_call")) accumulator.unsupportedTool = true;
+            if (item != null && root.has("output_index")) {
+                int index = root.get("output_index").getAsInt();
+                accumulator.responseIndexes.add(index);
+                if ("response.output_item.done".equals(type) && completeResponseItem(item)) {
+                    accumulator.responseItems.put(index, item.deepCopy());
+                }
+            }
         } else if ("response.reasoning_summary_part.added".equals(type)) {
             accumulator.summaryState(root);
         } else if ("response.reasoning_summary_text.delta".equals(type)) {
@@ -314,9 +357,30 @@ public final class AiStreamClient {
             if (!type.equals("response." + status)) throw new ProtocolException("Responses terminal event/status mismatch");
             String reason = status;
             if ("incomplete".equals(status)) reason = CompletionReasons.requiredString(CompletionReasons.requiredObject(response,"incomplete_details"),"reason");
+            JsonArray output = array(response, "output");
+            boolean completeOutput = output != null && !output.isEmpty()
+                    && accumulator.responseIndexes.stream().allMatch(index -> index >= 0 && index < output.size())
+                    && output.asList().stream().allMatch(AiStreamClient::completeResponseItem);
+            if (completeOutput) {
+                accumulator.responseOutput = output.deepCopy();
+            } else if (accumulator.responseItems.keySet().containsAll(accumulator.responseIndexes)) {
+                java.util.Set<String> ids = new java.util.HashSet<>();
+                for (JsonObject item : accumulator.responseItems.values()) {
+                    String id = string(item, "id");
+                    if (id.isEmpty() || ids.add(id)) accumulator.responseOutput.add(item);
+                }
+            } else if ("completed".equals(status)) {
+                throw new ProtocolException("Responses terminal event lacks completed output items");
+            }
             accumulator.finish(CompletionReasons.responses(status), reason);
             accumulator.streamTerminated = true;
         }
+    }
+
+    private static boolean completeResponseItem(JsonElement element) {
+        if (!element.isJsonObject()) return false;
+        String status = string(element.getAsJsonObject(), "status");
+        return status.isEmpty() || "completed".equals(status);
     }
 
     private static void parseAnthropic(JsonObject root, String type, Accumulator accumulator) throws IOException {
@@ -343,7 +407,7 @@ public final class AiStreamClient {
             JsonObject value = object(root, "content_block");
             if (value == null || accumulator.anthropic.containsKey(index))
                 throw new ProtocolException("Invalid Anthropic content block start");
-            AnthropicBlock block = new AnthropicBlock(string(value, "type"));
+            AnthropicBlock block = new AnthropicBlock(value);
             accumulator.anthropic.put(index, block);
             block.text.append(string(value, "thinking"));
             block.text.append(string(value, "text"));
@@ -365,6 +429,8 @@ public final class AiStreamClient {
             String text = string(delta, "thinking"); block.text.append(text); accumulator.emit(text, "");
         } else if ("text_delta".equals(deltaType) && "text".equals(block.type)) {
             String text = string(delta, "text"); block.text.append(text); accumulator.emit("", text);
+        } else if ("input_json_delta".equals(deltaType)) {
+            block.partialInput.append(string(delta, "partial_json"));
         } else throw new ProtocolException("Unexpected Anthropic content block delta");
     }
 
@@ -372,7 +438,24 @@ public final class AiStreamClient {
         final String type;
         final StringBuilder text = new StringBuilder(), signature = new StringBuilder();
         boolean stopped;
-        AnthropicBlock(String type) { this.type = type; }
+        final JsonObject original;
+        final StringBuilder partialInput = new StringBuilder();
+
+        AnthropicBlock(JsonObject original) {
+            this.original = original.deepCopy();
+            this.type = string(original, "type");
+        }
+
+        JsonObject metadata() {
+            JsonObject block = original.deepCopy();
+            if ("text".equals(type)) block.addProperty("text", text.toString());
+            if ("thinking".equals(type)) {
+                block.addProperty("thinking", text.toString());
+                if (!signature.isEmpty()) block.addProperty("signature", signature.toString());
+            }
+            if (!partialInput.isEmpty()) block.add("input", JsonParser.parseString(partialInput.toString()));
+            return block;
+        }
     }
 
     private static void parseGemini(JsonObject root, Accumulator accumulator) throws IOException {
@@ -398,7 +481,7 @@ public final class AiStreamClient {
                 String text = string(part, "text");
                 boolean thought = part.has("thought") && !part.get("thought").isJsonNull()
                         && part.get("thought").getAsBoolean();
-                accumulator.geminiParts.add(GeminiAdapter.messagePart(part));
+                accumulator.geminiMetadata.add(part.deepCopy()); accumulator.geminiParts.add(GeminiAdapter.messagePart(part));
                 accumulator.emit(thought ? text : "", thought ? "" : text);
             }
         }
@@ -430,6 +513,28 @@ public final class AiStreamClient {
     }
 
     private static final class Accumulator {
+        private final ApiAdapter adapter;
+        private final JsonArray rawEvents = new JsonArray();
+        private final JsonObject chatMessage = new JsonObject();
+        private final JsonArray geminiMetadata = new JsonArray();
+        private final java.util.SortedMap<Integer, JsonObject> responseItems = new java.util.TreeMap<>();
+        private final java.util.Set<Integer> responseIndexes = new java.util.HashSet<>();
+        private final java.util.Set<Long> responseEvents = new java.util.HashSet<>();
+        private JsonArray responseOutput = new JsonArray();
+        private String generatedTitle;
+
+        private String metadata() {
+            if (adapter instanceof OpenAIResponsesAdapter) return responseOutput.toString();
+            if (adapter instanceof GeminiAdapter) return geminiMetadata.toString();
+            if (adapter instanceof AnthropicAdapter) {
+                JsonArray blocks = new JsonArray();
+                anthropic.values().forEach(block -> blocks.add(block.metadata()));
+                return blocks.toString();
+            }
+            if (!chatMessage.has("role")) chatMessage.addProperty("role", "assistant");
+            return chatMessage.toString();
+        }
+
         private final StringBuilder reasoning = new StringBuilder();
         private final StringBuilder content = new StringBuilder();
         private final Consumer<Delta> listener;
@@ -465,6 +570,7 @@ public final class AiStreamClient {
         private final EventType reasoningType;
         private Accumulator(Consumer<Delta> listener, ApiAdapter adapter) {
             this.listener = listener;
+            this.adapter = adapter;
             reasoningType = adapter instanceof OpenAIResponsesAdapter ? EventType.OPENAI_REASONING_SUMMARY
                     : adapter instanceof DeepSeekAdapter ? EventType.DEEPSEEK_REASONING
                     : adapter instanceof GeminiAdapter ? EventType.GEMINI_THOUGHT_SUMMARY

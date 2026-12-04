@@ -53,26 +53,43 @@ class ConversationHistoryTest {
     private static McAI isolatedPlugin() throws Exception {
         var field=sun.misc.Unsafe.class.getDeclaredField("theUnsafe"); field.setAccessible(true);
         var plugin=(McAI)((sun.misc.Unsafe)field.get(null)).allocateInstance(McAI.class);
-        for(String name:List.of("playerHistoryLocks","playerHistoryGenerations","activePlayerRequests","activeStreamOutputs","conversationMemories")) {
+        for(String name:List.of("playerHistoryLocks","playerHistoryGenerations","activePlayerRequests","activeStreamOutputs","conversationMemories","activeSessionIds")) {
             var f=McAI.class.getDeclaredField(name); f.setAccessible(true); f.set(plugin,new java.util.concurrent.ConcurrentHashMap<>());
         }
         var candidate=McAI.class.getDeclaredField("candidateConfiguration"); candidate.setAccessible(true); candidate.set(plugin,new ThreadLocal<>());
         plugin.personalModes=java.util.Map.of();
         return plugin;
     }
-    @Test void clearingDisabledPersistenceInvalidatesOnlyTargetPlayer(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
-        var plugin=isolatedPlugin(); plugin.historyPersistence=new HistoryPersistence(directory.toFile());
-        var id=java.util.UUID.randomUUID(); var other=java.util.UUID.randomUUID();
-        var history=new ConversationHistory(ConversationHistory.Mode.SLIDING,3); history.addRound(round("old"));
-        plugin.conversationMemories.put(id,history); plugin.conversationMemories.put(other,new ConversationHistory(ConversationHistory.Mode.SLIDING,3));
-        Object old=new Object(), current=new Object(); plugin.activePlayerRequests.put(id,old); plugin.activePlayerRequests.put(other,current);
-        plugin.historyPersistence.save(id,history); long queued=plugin.historyPersistence.reserveSave(id);
-        plugin.historyPersistenceEnabled=false; plugin.clearPlayerHistory(id);
-        assertEquals(1,plugin.playerHistoryGeneration(id)); assertNull(plugin.activePlayerRequests.get(id)); assertFalse(plugin.conversationMemories.containsKey(id));
-        assertSame(current,plugin.activePlayerRequests.get(other)); assertTrue(plugin.conversationMemories.containsKey(other));
-        plugin.historyPersistence.saveMessages(id,history.persistedMessages(),queued);
-        assertFalse(java.nio.file.Files.exists(directory.resolve("history/"+id+".yml")));
-        plugin.activePlayerRequests.put(id,current); plugin.activePlayerRequests.remove(id,old); assertSame(current,plugin.activePlayerRequests.get(id));
+    @Test void clearingSessionsInvalidatesOnlyTargetPlayer(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        var plugin = isolatedPlugin();
+        var id = java.util.UUID.randomUUID();
+        var other = java.util.UUID.randomUUID();
+        var owner = ConversationOwner.player(id);
+        var otherOwner = ConversationOwner.player(other);
+        try (var sessions = new ConversationRepository(directory.toFile())) {
+            plugin.sessions = sessions;
+            var oldSession = sessions.getActiveConversation(owner).join();
+            var otherSession = sessions.getActiveConversation(otherOwner).join();
+            plugin.activeSessionIds.put(id, oldSession.id());
+            plugin.activeSessionIds.put(other, otherSession.id());
+            plugin.conversationMemories.put(id, new ConversationHistory(ConversationHistory.Mode.SLIDING, 3));
+            plugin.conversationMemories.put(other, new ConversationHistory(ConversationHistory.Mode.SLIDING, 3));
+            Object old = new Object(), current = new Object();
+            plugin.activePlayerRequests.put(id, old);
+            plugin.activePlayerRequests.put(other, current);
+            plugin.clearPlayerHistory(id);
+            assertEquals(1, plugin.playerHistoryGeneration(id));
+            assertNull(plugin.activePlayerRequests.get(id));
+            assertFalse(plugin.conversationMemories.containsKey(id));
+            assertNull(plugin.activeSessionIds.get(id));
+            assertEquals(2, sessions.getActiveConversation(owner).join().historyNo());
+            assertEquals(otherSession, sessions.getActiveConversation(otherOwner).join());
+            assertSame(current, plugin.activePlayerRequests.get(other));
+            assertTrue(plugin.conversationMemories.containsKey(other));
+            plugin.activePlayerRequests.put(id, current);
+            plugin.activePlayerRequests.remove(id, old);
+            assertSame(current, plugin.activePlayerRequests.get(id));
+        }
     }
     @Test void invalidConfigurationCandidatePreservesAllAcceptedModesAndCache() throws Exception {
         var plugin=isolatedPlugin();

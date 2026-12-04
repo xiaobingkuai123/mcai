@@ -6,13 +6,16 @@ import java.time.Duration;
 import java.util.List;
 
 public class OpenAIAdapter implements ApiAdapter {
+    @Override
+    public String protocolId() { return "chat-completions"; }
+
     private final int timeoutSeconds;
     public OpenAIAdapter(int timeoutSeconds) { this.timeoutSeconds = timeoutSeconds; }
     @Override public HttpRequest buildRequest(String baseUrl, String key, String model, int max, List<Message> messages, boolean thinking) throws Exception {
         return buildRequest(baseUrl, key, model, messages, new ApiRequestOptions(0.7, 1.0, max, timeoutSeconds, 0, false, thinking, 4096, "medium"));
     }
     @Override public HttpRequest buildRequest(String baseUrl, String key, String model, List<Message> messages, ApiRequestOptions o) {
-        JsonArray a = new JsonArray(); for (Message m : messages) { JsonObject x = new JsonObject(); x.addProperty("role", m.role()); x.addProperty("content", m.content()); a.add(x); }
+        JsonArray a = ChatCompletionMessages.build(messages, "openai", protocolId(), o.thinkingEnabled());
         JsonObject b = new JsonObject(); b.addProperty("model", model); b.add("messages", a);
         // OpenAI reasoning models reject max_tokens; use the reasoning-specific field.
         b.addProperty(o.thinkingEnabled() ? "max_completion_tokens" : "max_tokens", o.maxTokens());

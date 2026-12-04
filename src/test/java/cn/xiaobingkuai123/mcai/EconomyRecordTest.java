@@ -25,14 +25,25 @@ class EconomyRecordTest {
         record.finishPurchase(Integer.MAX_VALUE, true);
         assertEquals(Integer.MAX_VALUE, record.pointsBought);
     }
+    @Test void sessionLimitsUseGroupOverrideOrDefaultGroupValue() {
+        var yaml = new org.bukkit.configuration.file.YamlConfiguration();
+        yaml.set("permissions.groups.default.max-sessions", 10);
+        var vip = yaml.createSection("permissions.groups.vip");
+        assertEquals(10, EconomyManager.groupConfig("vip", vip).maxSessions);
+        vip.set("max-sessions", 30);
+        assertEquals(30, EconomyManager.groupConfig("vip", vip).maxSessions);
+        vip.set("max-sessions", 0);
+        assertEquals(1, EconomyManager.groupConfig("vip", vip).maxSessions);
+    }
+
     @Test void groupHistoryDefaultsAreIndependentOfLegacyGlobalKeys() {
         var yaml = new org.bukkit.configuration.file.YamlConfiguration();
         yaml.set("chat.max-history", 99);
         var section = yaml.createSection("permissions.groups.default");
         assertEquals(5, EconomyManager.groupConfig("default", section).maxHistory);
-        section.set("max-history", 12);
+        section.set("max-context-rounds", 12);
         assertEquals(12, EconomyManager.groupConfig("default", section).maxHistory);
-        section.set("max-history", -1);
+        section.set("max-context-rounds", -1);
         assertEquals(0, EconomyManager.groupConfig("default", section).maxHistory);
     }
 }

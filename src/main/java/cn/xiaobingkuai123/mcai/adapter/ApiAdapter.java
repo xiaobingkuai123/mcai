@@ -4,7 +4,14 @@ import java.net.http.HttpRequest;
 import java.util.List;
 
 public interface ApiAdapter {
-    record Message(String role, String content, String blockType, String signature) {
+    record Message(String role, String content, String blockType, String signature,
+                   String provider, String protocol, String providerMetadataJson) {
+        public Message(String role, String content, String blockType, String signature) {
+            this(role, content, blockType, signature, null, null, "{}");
+        }
+        public Message {
+            if (providerMetadataJson == null) providerMetadataJson = "{}";
+        }
         public Message(String role, String content) { this(role, content, "text", null); }
         public Message(String role, String content, String blockType) { this(role, content, blockType, null); }
     }
@@ -14,10 +21,17 @@ public interface ApiAdapter {
                       Long cacheCreationInputTokens, Long reasoningTokens, String source, boolean complete) {}
     record AdapterResponse(String content, String reasoning, CacheUsage cacheUsage, String reasoningSignature,
                            List<Message> contentBlocks, CompletionStatus completionStatus, String finishReason,
-                           TokenUsage tokenUsage) {
+                           TokenUsage tokenUsage, String generatedTitle, String providerMetadataJson) {
+        public AdapterResponse(String content, String reasoning, CacheUsage cacheUsage, String reasoningSignature,
+                               List<Message> contentBlocks, CompletionStatus completionStatus, String finishReason,
+                               TokenUsage tokenUsage) {
+            this(content, reasoning, cacheUsage, reasoningSignature, contentBlocks, completionStatus,
+                    finishReason, tokenUsage, null, "{}");
+        }
         public AdapterResponse {
             contentBlocks = contentBlocks == null ? List.of() : List.copyOf(contentBlocks);
             java.util.Objects.requireNonNull(completionStatus);
+            if (providerMetadataJson == null) providerMetadataJson = "{}";
         }
         public boolean accepted() { return completionStatus == CompletionStatus.COMPLETED || completionStatus == CompletionStatus.REFUSED; }
         public AdapterResponse(String content, String reasoning, CacheUsage cacheUsage, String reasoningSignature, List<Message> contentBlocks) {
@@ -35,5 +49,6 @@ public interface ApiAdapter {
                                      List<Message> messages, ApiRequestOptions options) throws Exception {
         return buildRequest(baseUrl, apiKey, model, options.maxTokens(), messages, options.thinkingEnabled());
     }
+    String protocolId();
     AdapterResponse parseResponse(String responseBody) throws Exception;
 }

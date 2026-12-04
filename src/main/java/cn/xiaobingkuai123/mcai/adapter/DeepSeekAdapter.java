@@ -6,12 +6,20 @@ import java.time.Duration;
 import java.util.List;
 
 public class DeepSeekAdapter implements ApiAdapter {
+    @Override
+    public String protocolId() { return "chat-completions"; }
+
     private final int timeoutSeconds;
     public DeepSeekAdapter(int timeoutSeconds) { this.timeoutSeconds = timeoutSeconds; }
     @Override public HttpRequest buildRequest(String baseUrl, String key, String model, int max, List<Message> messages, boolean thinking) throws Exception { return buildRequest(baseUrl, key, model, messages, new ApiRequestOptions(.7, 1, max, timeoutSeconds, 0, false, thinking, 4096, "medium")); }
     @Override public HttpRequest buildRequest(String baseUrl, String key, String model, List<Message> messages, ApiRequestOptions o) {
-        JsonArray a = new JsonArray(); for (Message m : messages) { JsonObject x = new JsonObject(); x.addProperty("role", m.role()); x.addProperty("content", m.content()); a.add(x); }
+        JsonArray a = ChatCompletionMessages.build(messages, "deepseek", protocolId(), o.thinkingEnabled());
         JsonObject b = new JsonObject(); b.addProperty("model", model); b.add("messages", a); b.addProperty("max_tokens", o.maxTokens()); b.addProperty("stream", o.streaming());
+        if (o.titleEnabled()) {
+            JsonObject title = new JsonObject();
+            title.addProperty("enabled", true);
+            b.add("title", title);
+        }
         JsonObject thinking = new JsonObject();
         thinking.addProperty("type", o.thinkingEnabled() ? "enabled" : "disabled");
         b.add("thinking", thinking);

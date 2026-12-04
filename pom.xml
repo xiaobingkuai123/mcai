@@ -34,6 +34,13 @@
     </scm>
 
     <properties>
+        <mcai.config.directory>src/main/resources</mcai.config.directory>
+        <mcai.sqlite.version>3.54.1.0</mcai.sqlite.version>
+        <mcai.gson.version>2.10.1</mcai.gson.version>
+        <mcai.library.scope>compile</mcai.library.scope>
+        <mcai.shade.skip>false</mcai.shade.skip>
+        <mcai.artifact.suffix></mcai.artifact.suffix>
+        <mcai.plugin.libraries>[]</mcai.plugin.libraries>
         <java.version>21</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
@@ -60,12 +67,18 @@
     </repositories>
 
     <dependencies>
+        <dependency>
+            <groupId>org.xerial</groupId>
+            <artifactId>sqlite-jdbc</artifactId>
+            <version>${mcai.sqlite.version}</version>
+            <scope>${mcai.library.scope}</scope>
+        </dependency>
         <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.10.2</version><scope>test</scope></dependency>
         <dependency>
             <groupId>com.google.code.gson</groupId>
             <artifactId>gson</artifactId>
-            <version>2.10.1</version>
-            <scope>provided</scope>
+            <version>${mcai.gson.version}</version>
+            <scope>${mcai.library.scope}</scope>
         </dependency>
         <dependency>
             <groupId>io.papermc.paper</groupId>
@@ -101,8 +114,50 @@
     </dependencies>
 
     <build>
-        <finalName>mcai-${project.version}</finalName>
+        <finalName>mcai-${project.version}${mcai.artifact.suffix}</finalName>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <excludes>
+                    <exclude>config.yml</exclude>
+                    <exclude>plugin.yml</exclude>
+                </excludes>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+                <includes><include>plugin.yml</include></includes>
+            </resource>
+            <resource>
+                <directory>${mcai.config.directory}</directory>
+                <includes><include>config.yml</include></includes>
+            </resource>
+        </resources>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.6.1</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals><goal>shade</goal></goals>
+                        <configuration>
+                            <skip>${mcai.shade.skip}</skip>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <relocations>
+                                <relocation>
+                                    <pattern>com.google.gson</pattern>
+                                    <shadedPattern>cn.xiaobingkuai123.mcai.internal.gson</shadedPattern>
+                                </relocation>
+                            </relocations>
+                            <transformers>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                            </transformers>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.2.5</version></plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -151,4 +206,17 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <profile>
+            <id>paper-libraries</id>
+            <properties>
+                <!-- Matches the SQLite JDBC dependency of Paper 26.3 build 273. -->
+                <mcai.sqlite.version>3.49.1.0</mcai.sqlite.version>
+                <mcai.library.scope>provided</mcai.library.scope>
+                <mcai.shade.skip>true</mcai.shade.skip>
+                <mcai.artifact.suffix>-paper</mcai.artifact.suffix>
+                <mcai.plugin.libraries>['com.google.code.gson:gson:${mcai.gson.version}', 'org.xerial:sqlite-jdbc:${mcai.sqlite.version}']</mcai.plugin.libraries>
+            </properties>
+        </profile>
+    </profiles>
 </project>

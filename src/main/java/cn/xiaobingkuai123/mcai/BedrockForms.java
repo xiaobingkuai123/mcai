@@ -8,7 +8,7 @@ public class BedrockForms {
         LanguageManager lang = plugin.languageManager;
         SimpleForm form = SimpleForm.builder().title(lang.get("round-limit-title")).content(lang.get("round-limit-content"))
                 .button(lang.get("round-limit-next")).button(lang.get("round-limit-cancel"))
-                .validResultHandler(r -> plugin.schedulerAdapter.runTask(player, () -> { if (!player.isOnline()) return; if (r.clickedButtonId() == 0) { plugin.clearPlayerHistory(player.getUniqueId()); player.sendMessage(lang.get("round-limit-started")); } }))
+                .validResultHandler(r -> plugin.schedulerAdapter.runTask(player, () -> { if (!player.isOnline()) return; if (r.clickedButtonId() == 0) { new SessionMenus(plugin, player, ConversationOwner.player(player.getUniqueId())).create(); } }))
                 .closedResultHandler(() -> {}).build();
         plugin.getFloodgateApi().sendForm(player.getUniqueId(), form);
     }
@@ -21,25 +21,36 @@ public class BedrockForms {
 
     public static void openMainMenu(McAI plugin, Player player) {
         plugin.soundManager.playMenuOpen(player);
-        LanguageManager lang = plugin.languageManager;
-        SimpleForm form = SimpleForm.builder()
-                .title(lang.get("bedrock-main-title"))
-                .button(lang.get("bedrock-normal-btn"))
-                .button(lang.get("bedrock-pro-btn"))
-                .button(lang.get("bedrock-buy-btn"))
-                .button(lang.get("bedrock-clear-btn"))
-                .validResultHandler(response -> plugin.schedulerAdapter.runTask(player, () -> {
-                    if (!player.isOnline() || !player.hasPermission("mcai.use")) return;
-                    int id = response.clickedButtonId();
-                    if (id == 0) openChatForm(plugin, player, false);
-                    else if (id == 1) openChatForm(plugin, player, true);
-                    else if (id == 2) openBuyForm(plugin, player);
-                    else if (id == 3) openClearConfirmForm(plugin, player);
-                }))
-                .closedResultHandler(() -> plugin.schedulerAdapter.runTask(
-                        player, () -> handleFormClosed(plugin, player)))
-                .build();
-        plugin.getFloodgateApi().sendForm(player.getUniqueId(), form);
+        var lang = plugin.languageManager;
+        var uuid = player.getUniqueId();
+        var token = new Object();
+        plugin.sessionViews.put(uuid, token);
+        var form = SimpleForm.builder().title(lang.get("bedrock-main-title"))
+                .button(lang.get("bedrock-normal-btn")).button(lang.get("bedrock-pro-btn"))
+                .button(lang.get("gui-new-session-btn")).button(lang.get("gui-sessions-btn"))
+                .button(lang.get("bedrock-buy-btn")).button(lang.get("bedrock-clear-btn"));
+        if (player.hasPermission("mcai.admin")) form.button(lang.get("gui-session-server-management"));
+        form.validResultHandler(response -> plugin.schedulerAdapter.runTask(player, () -> {
+            if (!plugin.isEnabled() || !player.isOnline() || !plugin.sessionViews.remove(uuid, token)) return;
+            int id = response.clickedButtonId();
+            if (id == 6 && player.hasPermission("mcai.admin")) {
+                new SessionMenus(plugin, player, ConversationOwner.publicAi()).server();
+                return;
+            }
+            if (!player.hasPermission("mcai.use")) return;
+            var menu = new SessionMenus(plugin, player, ConversationOwner.player(uuid));
+            switch (id) {
+                case 0 -> openChatForm(plugin, player, false);
+                case 1 -> openChatForm(plugin, player, true);
+                case 2 -> menu.create();
+                case 3 -> menu.list(0);
+                case 4 -> openBuyForm(plugin, player);
+                case 5 -> menu.confirmClear();
+                default -> { }
+            }
+        }));
+        form.closedOrInvalidResultHandler(() -> plugin.sessionViews.remove(uuid, token));
+        plugin.getFloodgateApi().sendForm(uuid, form.build());
     }
 
     public static void openChatForm(McAI plugin, Player player, boolean isPro) {

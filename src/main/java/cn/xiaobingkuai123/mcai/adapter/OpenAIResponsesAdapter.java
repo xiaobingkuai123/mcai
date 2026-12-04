@@ -1,4 +1,5 @@
 package cn.xiaobingkuai123.mcai.adapter;
+import cn.xiaobingkuai123.mcai.ProviderMetadataFilter;
 import com.google.gson.*;
 import java.net.URI;
 import java.net.http.HttpRequest;
@@ -6,6 +7,9 @@ import java.time.Duration;
 import java.util.*;
 
 public class OpenAIResponsesAdapter implements ApiAdapter {
+    @Override
+    public String protocolId() { return "responses"; }
+
     private final int timeoutSeconds;
     private final boolean summaryEnabled;
     private final Set<String> summaryModels;
@@ -24,7 +28,21 @@ public class OpenAIResponsesAdapter implements ApiAdapter {
     @Override public HttpRequest buildRequest(String baseUrl,String key,String model,int max,List<Message> messages,boolean thinking)throws Exception{return buildRequest(baseUrl,key,model,messages,new ApiRequestOptions(.7,1,max,timeoutSeconds,0,false,thinking,4096,"medium"));}
     @Override public HttpRequest buildRequest(String baseUrl,String key,String model,List<Message> messages,ApiRequestOptions o){
         String endpoint=baseUrl.endsWith("/v1")||baseUrl.endsWith("/v1/")?baseUrl.replaceAll("/$","")+"/responses":baseUrl.replaceAll("/$","")+"/v1/responses";
-        JsonArray a=new JsonArray(); for(Message m:messages){JsonObject x=new JsonObject();x.addProperty("role",m.role());x.addProperty("content",m.content());a.add(x);}
+        JsonArray a = new JsonArray();
+        for (Message original : messages) {
+            Message message = ProviderMetadataFilter.filter(original, "openai", protocolId());
+            if ("assistant".equals(message.role())) {
+                JsonElement metadata = JsonParser.parseString(message.providerMetadataJson());
+                if (metadata.isJsonArray() && !metadata.getAsJsonArray().isEmpty()) {
+                    a.addAll(metadata.getAsJsonArray());
+                    continue;
+                }
+            }
+            JsonObject item = new JsonObject();
+            item.addProperty("role", message.role());
+            item.addProperty("content", message.content());
+            a.add(item);
+        }
         JsonObject b=new JsonObject();b.addProperty("model",model);b.add("input",a);b.addProperty("max_output_tokens",o.maxTokens());b.addProperty("stream",o.streaming());
         if(o.thinkingEnabled()){JsonObject r=new JsonObject();r.addProperty("effort",o.reasoningEffort());if(summaryEnabled&&summaryModels.contains(model))r.addProperty("summary",summaryLevel);b.add("reasoning",r);}
         return HttpRequest.newBuilder().uri(URI.create(endpoint)).header("Content-Type","application/json").header("Authorization","Bearer "+key).timeout(Duration.ofSeconds(o.timeoutSeconds())).POST(HttpRequest.BodyPublishers.ofString(b.toString())).build();
@@ -43,7 +61,8 @@ public class OpenAIResponsesAdapter implements ApiAdapter {
         boolean refused=false;
         if(!root.has("output") && completion == CompletionStatus.COMPLETED) throw new cn.xiaobingkuai123.mcai.AiStreamClient.ProtocolException("Responses output missing");
         StringBuilder content=new StringBuilder(), reasoning=new StringBuilder();
-        for(JsonElement e:root.has("output") ? CompletionReasons.requiredArray(root,"output") : new JsonArray()){
+        JsonArray output = root.has("output") ? CompletionReasons.requiredArray(root, "output") : new JsonArray();
+        for(JsonElement e:output){
             JsonObject item=e.getAsJsonObject(); String type=item.has("type")?item.get("type").getAsString():"";
             if("reasoning".equals(type)&&item.has("summary")&&item.get("summary").isJsonArray()) for(JsonElement part:item.getAsJsonArray("summary")){
                 JsonObject p=part.getAsJsonObject(); if("summary_text".equals(p.has("type")?p.get("type").getAsString():"")&&p.has("text")) reasoning.append(p.get("text").getAsString());
@@ -56,6 +75,6 @@ public class OpenAIResponsesAdapter implements ApiAdapter {
             }
         }
         if(refused && completion == CompletionStatus.COMPLETED) completion=CompletionStatus.REFUSED;
-        return new AdapterResponse(content.toString(),reasoning.isEmpty()?null:reasoning.toString(),CacheUsageParser.parse(root),null,List.of(),completion,reason,TokenUsageParser.parse(root));
+        return new AdapterResponse(content.toString(),reasoning.isEmpty()?null:reasoning.toString(),CacheUsageParser.parse(root),null,List.of(),completion,reason,TokenUsageParser.parse(root),null,output.toString());
     }
 }

@@ -38,9 +38,13 @@ public class McAI extends JavaPlugin {
     volatile int consoleMaxHistory;
     volatile boolean logToConsole;
     volatile ConversationHistory.Mode historyMode;
-    volatile boolean historyPersistenceEnabled;
+
     final Map<UUID, ConversationHistory> conversationMemories = new ConcurrentHashMap<>();
-    HistoryPersistence historyPersistence;
+
+    final Map<UUID, Object> sessionViews = new ConcurrentHashMap<>();
+    ConversationRepository sessions;
+    ConversationTitleService titles;
+    final Map<UUID, Long> activeSessionIds = new ConcurrentHashMap<>();
     GeminiCachedContentManager geminiCachedContentManager;
     volatile int normalCostPoints;
     volatile int normalThinkCostPoints;
@@ -78,9 +82,7 @@ public class McAI extends JavaPlugin {
     // 每个请求一个 token，防止旧 worker 的 finally 误删新请求的占位。
     final Map<UUID, Object> activePlayerRequests = new ConcurrentHashMap<>();
     final Map<UUID, PlayerStreamOutput> activeStreamOutputs = new ConcurrentHashMap<>();
-    final ConsoleRoundLimit consoleRoundLimit = new ConsoleRoundLimit();
 
-    static final UUID CONSOLE_UUID = UUID.fromString("00000000-0000-0000-0000-000000000000");
 
     @Override
     public void onEnable() {
@@ -99,7 +101,20 @@ public class McAI extends JavaPlugin {
             getLogger().warning(languageManager.get("log-vault-not-found"));
         }
         refreshConfigurationCache();
-        historyPersistence = new HistoryPersistence(getDataFolder());
+
+        var databasePath = getDataFolder().toPath().toAbsolutePath().normalize();
+        var databaseFile = databasePath.resolve(getConfig().getString("ai.sessions.database.file", "sessions.db")).normalize();
+        if (!databaseFile.startsWith(databasePath) || databaseFile.equals(databasePath)) {
+            throw new IllegalArgumentException("ai.sessions.database.file must be inside the plugin data folder");
+        }
+        sessions = new ConversationRepository(databaseFile.toFile(),
+                getConfig().getInt("ai.sessions.database.busy-timeout-ms", 5000),
+                getConfig().getInt("ai.sessions.context.max-sessions-per-owner", 100));
+        sessions.ready().exceptionally(error -> {
+            getLogger().log(java.util.logging.Level.SEVERE, "Unable to initialize session storage", error);
+            schedulerAdapter.runTask(getServer().getConsoleSender(), () -> getServer().getPluginManager().disablePlugin(this));
+            return null;
+        });
         httpClient = java.net.http.HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(apiTimeoutSeconds))
                 .build();
@@ -109,6 +124,7 @@ public class McAI extends JavaPlugin {
             floodgateEnabled = true;
         }
         economyManager = new EconomyManager(this);
+        titles = new ConversationTitleService(sessions, this::getHttpClient, getLogger());
         chatManager = new ChatManager(this, economyManager);
         publicAiManager = new PublicAiManager(this);
         commandHandler = new CommandHandler(this, chatManager, economyManager);
@@ -135,12 +151,9 @@ public class McAI extends JavaPlugin {
         activePlayerRequests.clear();
 
         if (economyManager != null) economyManager.closeAndSave();
-        if (historyPersistenceEnabled && historyPersistence != null) {
-            for (Map.Entry<UUID, ConversationHistory> entry : conversationMemories.entrySet()) {
-                try { historyPersistence.save(entry.getKey(), entry.getValue()); }
-                catch (Exception e) { getLogger().warning("Unable to save history for " + entry.getKey()); }
-            }
-        }
+        if (titles != null) titles.close();
+        if (sessions != null) sessions.close();
+        activeSessionIds.clear();
         conversationMemories.clear();
         rateLimiter.close();
         waitingInputType.clear();
@@ -192,11 +205,11 @@ public class McAI extends JavaPlugin {
         apiTimeoutSeconds = Math.max(1, request.getInt("timeout-seconds", 120));
 
         var personal = requireSection("ai.personal");
-        consoleMaxHistory = Math.max(0, personal.getInt("console.max-history", 30));
+        consoleMaxHistory = Math.max(0, personal.getInt("console.max-context-rounds", 30));
         logToConsole = personal.getBoolean("console.log-to-console", false);
-        String historyModeName = personal.getString("history.mode", "sliding");
+        String historyModeName = getConfig().getString("ai.sessions.context.mode", "sliding");
         historyMode = "accumulate".equalsIgnoreCase(historyModeName) ? ConversationHistory.Mode.ACCUMULATE : ConversationHistory.Mode.SLIDING;
-        historyPersistenceEnabled = personal.getBoolean("history.persistence.enabled", true);
+
         thinkDelayTicks = Math.max(0, personal.getInt("streaming.answer-delay-ticks", 20));
 
         personalModes = Map.copyOf(nextModes);
@@ -326,33 +339,25 @@ public class McAI extends JavaPlugin {
         return floodgateEnabled && floodgateApi.isFloodgatePlayer(player.getUniqueId());
     }
 
-    void clearPlayerHistory(UUID id) {
-        if (CONSOLE_UUID.equals(id)) {
-            synchronized (consoleRoundLimit) { clearPlayerHistoryLocked(id); }
-        } else clearPlayerHistoryLocked(id);
+    java.util.concurrent.CompletableFuture<ConversationRef> clearConsoleHistory() {
+        chatManager.invalidateConsoleRequest();
+        return sessions.deleteAllConversations(ConversationOwner.console());
     }
 
-    private void clearPlayerHistoryLocked(UUID id) {
+    java.util.concurrent.CompletableFuture<ConversationRef> clearPlayerHistory(UUID id) {
         synchronized (playerHistoryLock(id)) {
-        invalidatePlayerRequests(id);
-        PlayerStreamOutput output = activeStreamOutputs.remove(id);
-        if (output != null) {
-            Player owner = getServer().getPlayer(id);
-            if (owner != null) schedulerAdapter.runTask(owner, output::closeNow, output::closeOnDisable);
-            else output.closeOnDisable();
-        }
-        ConversationHistory memory;
-        if (CONSOLE_UUID.equals(id)) {
-            synchronized (consoleRoundLimit) {
-                consoleRoundLimit.clear();
-                memory = conversationMemories.remove(id);
-                if (memory != null) memory.reset();
+            invalidatePlayerRequests(id);
+            activeSessionIds.remove(id);
+            conversationMemories.remove(id);
+            PlayerStreamOutput output = activeStreamOutputs.remove(id);
+            if (output != null) {
+                Player owner = getServer().getPlayer(id);
+                if (owner != null) schedulerAdapter.runTask(owner, output::closeNow, output::closeOnDisable);
+                else output.closeOnDisable();
             }
-        } else {
-            memory = conversationMemories.remove(id);
-            if (memory != null) memory.reset();
-        }
-        if (historyPersistence != null) historyPersistence.delete(id);
+            return sessions.deleteAllConversations(ConversationOwner.player(id)).whenComplete((ref, error) -> {
+                if (error != null) getLogger().log(java.util.logging.Level.WARNING, "Unable to clear player sessions", error);
+            });
         }
     }
 

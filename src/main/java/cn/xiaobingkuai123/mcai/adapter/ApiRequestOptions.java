@@ -2,7 +2,14 @@ package cn.xiaobingkuai123.mcai.adapter;
 
 public record ApiRequestOptions(double temperature, double topP, int maxTokens, int timeoutSeconds,
                                 int maxRetries, boolean streaming, boolean thinkingEnabled,
-                                int thinkingBudget, String reasoningEffort, String cachedContent, boolean includeThoughts, String display) {
+                                int thinkingBudget, String reasoningEffort, String cachedContent, boolean includeThoughts, String display, boolean titleEnabled) {
+    public ApiRequestOptions(double temperature, double topP, int maxTokens, int timeoutSeconds,
+                             int maxRetries, boolean streaming, boolean thinkingEnabled,
+                             int thinkingBudget, String reasoningEffort, String cachedContent,
+                             boolean includeThoughts, String display) {
+        this(temperature, topP, maxTokens, timeoutSeconds, maxRetries, streaming, thinkingEnabled,
+                thinkingBudget, reasoningEffort, cachedContent, includeThoughts, display, false);
+    }
     public ApiRequestOptions(double temperature, double topP, int maxTokens, int timeoutSeconds,
                              int maxRetries, boolean streaming, boolean thinkingEnabled,
                              int thinkingBudget, String reasoningEffort, String cachedContent, boolean includeThoughts) {

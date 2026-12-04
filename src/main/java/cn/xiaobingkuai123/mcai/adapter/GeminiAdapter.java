@@ -1,5 +1,6 @@
 package cn.xiaobingkuai123.mcai.adapter;
 
+import cn.xiaobingkuai123.mcai.ProviderMetadataFilter;
 import com.google.gson.*;
 import java.net.URI;
 import java.net.http.HttpRequest;
@@ -8,6 +9,9 @@ import java.util.*;
 
 /** GenerateContent protocol; thought summaries and opaque signatures are separate parts. */
 public class GeminiAdapter implements ApiAdapter {
+    @Override
+    public String protocolId() { return "generate-content"; }
+
     private final int timeoutSeconds;
     public GeminiAdapter(int timeoutSeconds) { this.timeoutSeconds = timeoutSeconds; }
 
@@ -22,7 +26,9 @@ public class GeminiAdapter implements ApiAdapter {
         JsonObject system = null;
         JsonArray contents = new JsonArray();
         JsonObject previous = null;
-        for (Message message : messages) {
+        for (Message original : messages) {
+            Message message = original.provider() == null && original.protocol() == null ? original
+                    : ProviderMetadataFilter.filter(original, "gemini", protocolId());
             JsonObject part = new JsonObject();
             part.addProperty("text", message.content());
             if ("system".equals(message.role())) {
@@ -39,7 +45,13 @@ public class GeminiAdapter implements ApiAdapter {
                 previous = new JsonObject(); previous.addProperty("role", role);
                 previous.add("parts", new JsonArray()); contents.add(previous);
             }
-            previous.getAsJsonArray("parts").add(part);
+            JsonElement raw = JsonParser.parseString(message.providerMetadataJson());
+            JsonArray requestParts = previous.getAsJsonArray("parts");
+            if ("model".equals(role) && raw.isJsonArray() && !raw.getAsJsonArray().isEmpty()) {
+                requestParts.addAll(raw.getAsJsonArray());
+            } else {
+                requestParts.add(part);
+            }
         }
         JsonObject generation = new JsonObject();
         generation.addProperty("maxOutputTokens", options.maxTokens());
@@ -125,6 +137,6 @@ public class GeminiAdapter implements ApiAdapter {
             Message part = messagePart(element.getAsJsonObject()); blocks.add(part);
             ("gemini_thought".equals(part.blockType()) ? thoughts : answer).append(part.content());
         }
-        return new AdapterResponse(answer.toString(), thoughts.isEmpty() ? null : thoughts.toString(), CacheUsageParser.parse(root), null, blocks, CompletionReasons.gemini(reason), reason, TokenUsageParser.parse(root));
+        return new AdapterResponse(answer.toString(), thoughts.isEmpty() ? null : thoughts.toString(), CacheUsageParser.parse(root), null, blocks, CompletionReasons.gemini(reason), reason, TokenUsageParser.parse(root), null, parts == null ? "[]" : parts.toString());
     }
 }

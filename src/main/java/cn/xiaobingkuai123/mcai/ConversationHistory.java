@@ -6,9 +6,10 @@ import java.util.*;
 /** Thread-safe memory of complete turns. Provider block metadata is retained for replay. */
 public final class ConversationHistory {
     public enum Mode { SLIDING, ACCUMULATE }
-    public record Message(String role, String content, long time, String blockType, String signature) {
+    public record Message(String role, String content, long time, String blockType, String signature, String provider, String protocol, String providerMetadataJson) {
+        public Message(String role, String content, long time, String blockType, String signature) { this(role, content, time, blockType, signature, null, null, "{}"); }
         public Message(String role, String content, long time) { this(role, content, time, "text", null); }
-        public Message(ApiAdapter.Message message, long time) { this(message.role(), message.content(), time, message.blockType(), message.signature()); }
+        public Message(ApiAdapter.Message message, long time) { this(message.role(), message.content(), time, message.blockType(), message.signature(), message.provider(), message.protocol(), message.providerMetadataJson()); }
     }
     public record Round(List<Message> messages) {
         public Round { messages = List.copyOf(messages); }
@@ -55,6 +56,9 @@ public final class ConversationHistory {
         if (copy.isEmpty()) return;
         Round round = new Round(copy);
         if (!round.complete()) throw new IllegalArgumentException("A round must contain user and assistant messages");
+        storeRound(round);
+    }
+    private void storeRound(Round round) {
         if (maxRounds == 0) { capped = true; return; }
         if (mode == Mode.ACCUMULATE && (capped || rounds.size() >= maxRounds)) { capped = true; return; }
         rounds.add(round);
@@ -63,7 +67,7 @@ public final class ConversationHistory {
     }
     public synchronized List<ApiAdapter.Message> promptMessages() {
         List<ApiAdapter.Message> result = new ArrayList<>();
-        for (Round r : rounds) for (Message m : r.messages()) result.add(new ApiAdapter.Message(m.role(), m.content(), m.blockType(), m.signature()));
+        for (Round r : rounds) for (Message m : r.messages()) result.add(new ApiAdapter.Message(m.role(), m.content(), m.blockType(), m.signature(), m.provider(), m.protocol(), m.providerMetadataJson()));
         return List.copyOf(result);
     }
     public synchronized List<Message> persistedMessages() {
@@ -73,13 +77,21 @@ public final class ConversationHistory {
     }
     public static ConversationHistory fromMessages(Mode mode, int maxRounds, List<Message> messages) {
         ConversationHistory h = new ConversationHistory(mode, maxRounds);
-        List<ApiAdapter.Message> current = new ArrayList<>();
-        boolean user = false;
-        for (Message m : messages) {
-            if ("user".equals(m.role())) { if (user && !current.isEmpty()) { if (current.stream().anyMatch(x -> "assistant".equals(x.role()))) h.addRound(current); current = new ArrayList<>(); } user = true; }
-            current.add(new ApiAdapter.Message(m.role(), m.content(), m.blockType(), m.signature()));
+        List<Message> current = new ArrayList<>();
+        for (Message message : messages) {
+            if ("user".equals(message.role())) {
+                h.restoreRound(current);
+                current.clear();
+            }
+            if ("user".equals(message.role()) || !current.isEmpty()) current.add(message);
         }
-        if (user && !current.isEmpty() && current.stream().anyMatch(m -> "assistant".equals(m.role()))) h.addRound(current);
+        h.restoreRound(current);
         return h;
+    }
+
+    private void restoreRound(List<Message> messages) {
+        Round round = new Round(messages);
+        if (!round.complete()) return;
+        storeRound(round);
     }
 }

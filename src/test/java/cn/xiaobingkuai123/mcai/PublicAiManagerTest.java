@@ -22,9 +22,9 @@ class PublicAiManagerTest {
         config.load(Path.of("src/main/resources/config.yml").toFile());
         assertEquals("openai", config.getString("ai.public.provider"));
         assertEquals("gpt-6.1-sol", config.getString("ai.public.model"));
-        assertFalse(config.getBoolean("ai.public.history.persistence.enabled"));
+        assertNull(config.get("ai.public.history"));
         assertNull(config.get("ai.public.api-key"));
-        assertEquals(20, config.getInt("ai.public.history.max-rounds"));
+        assertEquals(20, config.getInt("ai.public.context.max-rounds"));
     }
     @Test void publicLanguageKeysMatch() throws Exception {
         var zh = LanguageManager.parseLanguage(Files.readString(Path.of("src/main/resources/lang/zh_CN.yml")));

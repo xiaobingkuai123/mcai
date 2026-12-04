@@ -1,111 +1,133 @@
 # --------------------------------
-# McAI Configuration File
+# McAI 配置文件
 #
-# Private and public AI conversations for Minecraft, with Bukkit and Folia scheduling.
+# Minecraft 私人及公共 AI 对话，支持 Bukkit 和 Folia 调度。
 # GitHub: https://github.com/xiaobingkuai123/mcai
 #
-# Configure API keys and ensure each model matches the selected protocol before use.
-# ai.adapters defines connections; ai.personal and ai.public define separate sessions.
-# Use an API root as the Base URL, not a complete chat request URL.
-# Reload with /ai reload; failed validation retains the previous valid settings.
+# 使用前请配置 API 密钥，并确认模型支持所选协议。
+# ai.adapters 定义厂商连接，ai.personal 和 ai.public 分别配置私人及公共对话。
+# Base URL 请填写 API 根地址。
+# 使用 /ai reload 重载。校验失败时继续使用上一次有效的配置。
 # --------------------------------
 
-# Message language: zh_CN or en_US are bundled; cache logs are always bilingual.
+# 消息语言可选择 zh_CN 或 en_US。缓存日志始终使用双语。
 language: "zh_CN"
 
-# AI connections and conversations
+# AI 连接与对话
 ai:
-  # Provider connections. Each mode's provider must match a connection below.
+  # 厂商连接。各模式的 provider 必须对应下方的连接名。
   adapters:
-    # Shared request settings. Sampling depends on the protocol, model, and thinking mode.
+    # 通用请求设置。采样参数取决于协议、模型和思考模式。
     request:
-      # Per-request timeout in seconds, including streaming requests.
+      # 单次请求超时时间（秒），适用于流式请求。
       timeout-seconds: 120
-      # Maximum retries for retryable failures; 0 disables retries. Visible output is never replayed.
+      # 可重试错误的最大重试次数。设为 0 时禁用重试。已输出可见内容后不会重试。
       max-retries: 1
-      # Sampling temperature, sent only where supported. Follow the provider's accepted range.
+      # 采样温度，仅在支持时发送。取值范围以厂商文档为准。
       temperature: 0.7
-      # Nucleus sampling, sent only where supported; thinking models may reject it.
+      # 核采样，仅在支持时发送。思考模型可能拒绝此参数。
       top-p: 1.0
-      # Global streaming switch; the private/public streaming switch must also be enabled.
+      # 全局流式开关。私人或公共对话的流式开关也需开启。
       streaming: true
-      # Log bilingual cache statistics, including cache hits and misses.
-      # Disabling this hides cache logs only; caching and Token Usage reporting remain enabled.
+      # 以双语记录缓存命中和未命中的统计信息。
+      # 关闭后只隐藏缓存日志，缓存和 Token 用量统计仍然启用。
       log-cache-usage: true
 
-    # OpenAI Responses API or Chat Completions.
+    # OpenAI Responses API 或 Chat Completions。
     openai:
-      # responses selects Responses API; chat selects Chat Completions.
+      # responses 使用 Responses API，chat 使用 Chat Completions。
       api-type: "responses"
-      # Replace the API key placeholder. Never publish a configuration containing real keys.
+      # 请替换 API 密钥占位符。请勿公开包含真实密钥的配置。
       api-key: "sk-xxx"
-      # Official API root or compatible gateway; /v1 is added when absent.
+      # 官方 API 根地址或兼容网关。地址未带 /v1 时自动补齐。
       base-url: "https://api.openai.com"
       responses:
-        # Official Responses API reasoning summaries; not used by Chat Completions.
+        # Responses API 的官方推理摘要设置，仅适用于 Responses 协议。
         reasoning-summary:
-          # Request summaries for models in the allowlist below.
+          # 为下方允许列表中的模型请求摘要。
           enabled: true
-          # Summary level: auto, concise, or detailed. The model must support it.
+          # 摘要级别可选 auto、concise 或 detailed，需模型支持。
           level: "auto"
-          # Exact model IDs that may receive reasoning.summary.
+          # 允许发送 reasoning.summary 参数的完整模型 ID。
           supported-models:
             - "gpt-6.1-sol"
 
-    # DeepSeek Chat Completions; thinking.enabled selects the thinking mode.
+    # DeepSeek Chat Completions，通过 thinking.enabled 选择思考模式。
     deepseek:
-      # DeepSeek uses the chat protocol.
+      # DeepSeek 使用 chat 协议。
       api-type: "chat"
-      # DeepSeek official or compatible gateway API key.
+      # DeepSeek 官方或兼容网关的 API 密钥。
       api-key: "sk-xxx"
-      # Both the official root and /v1 are supported; proxy path prefixes are preserved.
-      # Only trailing slashes are removed before appending /chat/completions.
+      # 支持官方根地址和以 /v1 结尾的地址，并保留代理路径前缀。
+      # 拼接 /chat/completions 前仅移除末尾斜杠。
       base-url: "https://api.deepseek.com"
 
-    # Gemini Developer API with native GenerateContent.
+    # Gemini Developer API，使用原生 GenerateContent。
     gemini:
-      # Gemini uses the generate-content protocol.
+      # Gemini 使用 generate-content 协议。
       api-type: "generate-content"
-      # API key sent through the x-goog-api-key header.
+      # 通过 x-goog-api-key 请求头传递的 API 密钥。
       api-key: "AIza..."
-      # API root; /v1beta/models/ and the model request path are appended.
+      # API 根地址，程序会拼接 /v1beta/models/ 和模型请求路径。
       base-url: "https://generativelanguage.googleapis.com"
       generate-content:
         cached-content:
-          # Enable explicit Gemini context caching; the model/server must support cachedContent.
+          # 启用 Gemini 显式上下文缓存，需模型及服务支持 cachedContent。
           enabled: false
 
-    # Anthropic Messages API with model-specific thinking capabilities.
+    # Anthropic Messages API，思考能力取决于模型。
     anthropic:
-      # Anthropic uses the messages protocol.
+      # Anthropic 使用 messages 协议。
       api-type: "messages"
-      # API key sent through the x-api-key header.
+      # 通过 x-api-key 请求头传递的 API 密钥。
       api-key: "sk-ant-xxx"
-      # Official API root or compatible Messages API gateway.
+      # 官方 API 根地址或兼容 Messages API 的网关。
       base-url: "https://api.anthropic.com"
-      # API version sent through the anthropic-version header.
-      # Versions from 2026-10-21 omit temperature, top_p, and top_k.
+      # 通过 anthropic-version 请求头传递的 API 版本。
+      # 从 2026-10-21 版起省略 temperature、top_p 和 top_k。
       api-version: "2023-06-01"
 
-  # Private sessions with independently configured providers, models, and thinking.
+  # 会话存储、标题与上下文设置
+  sessions:
+    database:
+      # 相对于插件数据目录的 SQLite 文件路径。
+      file: "sessions.db"
+      # 写入遇到数据库锁时等待的毫秒数。
+      busy-timeout-ms: 5000
+    title:
+      # 首轮后自动生成标题。
+      enabled: true
+      # 标题最大 Unicode 码点数。
+      max-length: 28
+      # 标题请求的最大输出 Token 数。
+      max-output-tokens: 64
+    context:
+      # sliding 使用最近几轮，accumulate 达到上限时提示新建会话。
+      mode: "sliding"
+      # 权限组未单独设置 max-context-rounds 时，使用此上下文轮数。
+      max-rounds: 20
+      # 公共 AI 和控制台各自可保留的最大会话数。玩家上限由 permissions.groups 决定。
+      max-sessions-per-owner: 100
+
+  # 私人对话可分别配置厂商、模型和思考模式。
   personal:
     enabled: true
     prompt:
-      # Private system prompt. A suggested word limit is not a token limit.
+      # 私人对话系统提示词。建议字数仅用于提示模型。
       system: >
         你是 Minecraft 服务器中的私人 AI 助手。
         请直接回答玩家问题，回答清晰、准确、简洁。
         在能够完整解决问题的前提下，尽量控制在 50 字以内。
         如果问题确实需要较长说明，再适当增加长度。
 
-    # normal: standard; normal-thinking: standard thinking; advanced: pro; advanced-thinking: pro thinking.
-    # provider references ai.adapters; model must be supported by that connection.
-    # Strength: effort for OpenAI, DeepSeek, and supported Anthropic models;
-    # budget for Gemini 2.5 and traditional Anthropic; level for Gemini 3.
-    # Display: none hides thinking; summary shows official summaries; reasoning shows protocol thinking text.
-    # DeepSeek uses reasoning or none; Gemini and Anthropic use summary or none.
-    # Supported newer Anthropic models use adaptive; mandatory-thinking models use a supported low mode.
-    # Display settings never remove Anthropic signatures or Gemini Thought Signatures from history.
+    # normal 为普通，normal-thinking 为普通思考，advanced 为高级，advanced-thinking 为高级思考。
+    # provider 对应 ai.adapters 下的连接，model 必须受该连接支持。
+    # OpenAI、DeepSeek 和支持相应设置的 Anthropic 模型使用 effort。
+    # Gemini 2.5 和传统 Anthropic 模型使用 budget，Gemini 3 使用 level。
+    # display 设为 none 时隐藏思考，summary 显示官方摘要，reasoning 显示协议返回的思考文本。
+    # DeepSeek 可用 reasoning 或 none，Gemini 和 Anthropic 可用 summary 或 none。
+    # 支持自适应思考的较新 Anthropic 模型使用 adaptive。必须思考的模型使用受支持的低强度模式。
+    # 显示设置不会从历史中移除 Anthropic 签名或 Gemini Thought Signature。
     modes:
       normal:
         provider: "openai"
@@ -149,155 +171,143 @@ ai:
         output:
           max-tokens: 32768
 
-    # Private history is isolated per player; only complete answers or valid refusals are committed.
-    history:
-      # sliding keeps recent rounds; accumulate requires a new session after reaching the limit.
-      mode: "sliding"
-      # Private history setting; effective player limits come from permissions.groups.<group>.max-history.
-      max-rounds: 20
-      persistence:
-        # Persist private history to history/<UUID>.yml.
-        # Clearing history deletes existing files and invalidates old requests even when this is disabled.
-        enabled: true
 
     streaming:
-      # Private streaming; ai.adapters.request.streaming must also be enabled.
+      # 私人对话流式开关，同时需要开启 ai.adapters.request.streaming。
       enabled: true
-      # BossBar update interval in server ticks; clamped to 1-4 ticks.
+      # BossBar 更新间隔（服务器刻），取值限制在 1 到 4。
       update-ticks: 4
-      # BossBar preview length in Unicode code points; clamped to 1-64.
+      # BossBar 预览长度（Unicode 码点），取值限制在 1 到 64。
       preview-code-points: 48
-      # Reserved setting. Private thinking currently flushes at 96 code points, a newline, or 500 ms.
+      # 保留设置。当前私人思考内容累计到 96 个码点、遇到换行或经过 500 毫秒时刷新。
       reasoning-buffer-code-points: 96
-      # BossBar hold time after final output, in ticks; 0 hides it immediately.
+      # 最终输出后 BossBar 保留的服务器刻数。设为 0 时立即隐藏。
       bossbar-hold-ticks: 40
-      # Delay in ticks between thinking and the final answer for non-streaming output.
+      # 非流式输出中，思考与最终回答之间的延迟（服务器刻）。
       answer-delay-ticks: 20
-      # Allow thinking text in private chat; display: none still hides it.
+      # 允许在私人聊天中显示思考文本。display 为 none 时仍隐藏。
       show-thinking-in-chat: true
 
     console:
-      # History round limit for the console's private conversation.
-      max-history: 30
-      # Log requests and answers to the console; logs may contain conversation text.
+      # 控制台独立会话的上下文轮数上限。
+      max-context-rounds: 30
+      # 将请求和回答记录到控制台。日志可能包含对话内容。
       log-to-console: false
 
-  # Public sessions share one history with independent models, prompts, and costs.
+  # 公共 AI 拥有独立的会话、模型、提示词和费用配置。
   public:
-    # Enable public AI access.
+    # 启用公共 AI。
     enabled: true
-    # Public chat trigger: AI matches @AI <question>. Do not include spaces.
+    # 公共聊天触发词。AI 对应 @AI <问题>，触发词中请勿使用空格。
     trigger: "AI"
-    # Connection name under ai.adapters.
+    # ai.adapters 下的连接名。
     provider: "openai"
-    # Model ID supported by the selected provider or gateway.
+    # 所选厂商或网关支持的模型 ID。
     model: "gpt-6.1-sol"
-    # Points per public request, independent of private-mode costs.
+    # 公共 AI 每次请求消耗的点数，独立于私人模式计费。
     cost-points: 1
 
     prompt:
-      # Public system prompt; answers may be shown to multiple players.
+      # 公共 AI 系统提示词。回答可能展示给多个玩家。
       system: >
         你是 Minecraft 服务器的公共 AI 助手。
         你的回答会展示给服务器中的多个玩家。
         请避免泄露玩家私人信息，回答清晰、简洁并遵守服务器规则。
         在能够完整解决问题的前提下，尽量控制在 80 字以内。
     context:
-      # Player context template with {player} and optional PlaceholderAPI placeholders.
+      # 公共 AI 的上下文轮数，不影响已存消息。
+      max-rounds: 20
+      # 玩家上下文模板，支持 {player} 和可选的 PlaceholderAPI 占位符。
       player-template: "{player}"
 
-    # Same thinking rules as private modes; strength and display must match provider capabilities.
+    # 思考规则与私人模式相同，强度和显示方式必须符合厂商和模型能力。
     thinking:
-      # Request thinking; mandatory-thinking models use a supported low-thinking configuration.
+      # 请求思考。必须思考的模型使用受支持的低强度配置。
       enabled: true
       strength:
-        # effort, budget, or level, depending on the provider and model.
+        # 根据厂商及模型选择 effort、budget 或 level。
         type: "effort"
-        # Typically low/medium/high for effort; token count for budget; model-specific Gemini level.
+        # effort 通常使用 low、medium 或 high，budget 填 Token 数量，Gemini level 取决于模型。
         value: "medium"
-      # none hides thinking; summary for Responses/Gemini/Anthropic; reasoning for DeepSeek.
+      # none 隐藏思考，Responses、Gemini 或 Anthropic 可使用 summary，DeepSeek 可使用 reasoning。
       display: "summary"
 
     output:
-      # Output token limit, not character count. Thinking may use the budget; truncated answers are not committed.
+      # 输出 Token 上限。思考可能占用额度，截断的回答不会保存到会话历史。
       max-tokens: 32768
 
     streaming:
-      # Public streaming; ai.adapters.request.streaming must also be enabled.
+      # 公共 AI 流式开关，同时需要开启 ai.adapters.request.streaming。
       enabled: true
-      # BossBar viewers: all online players or asker only. Final public answers are still broadcast.
+      # BossBar 可显示给所有在线玩家（all）或仅提问者（asker）。最终回答始终广播。
       audience: "all"
-      # Reserved setting. Public deltas currently update BossBars, not buffered chat batches.
+      # 保留设置。公共 AI 的增量内容当前用于更新 BossBar。
       buffer-code-points: 96
-      # Public BossBar refresh setting in milliseconds; actual interval is at most 200 ms.
+      # 公共 BossBar 刷新间隔（毫秒），实际间隔最多为 200 毫秒。
       flush-interval-ms: 500
 
-    history:
-      # sliding keeps recent rounds; accumulate starts the public limit-decision flow when full.
-      mode: "sliding"
-      # Shared public history round limit, at least 1.
-      max-rounds: 20
-      persistence:
-        # Persist public history to history/public-ai.yml.
-        # Disabling persistence or clearing public history deletes old files without affecting private history.
-        enabled: false
 
-# Points and purchases. Private requests use mode costs; public requests use ai.public.cost-points.
+# 点数和购买。私人请求按所选模式计费，公共请求使用 ai.public.cost-points。
 points:
-  # Points per private normal-mode request.
+  # 私人普通模式每次请求消耗的点数。
   normal-cost: 1
-  # Points per private normal-thinking request.
+  # 私人普通思考模式每次请求消耗的点数。
   normal-think-cost: 2
-  # Points per private advanced-mode request.
+  # 私人高级模式每次请求消耗的点数。
   pro-cost: 3
-  # Points per private advanced-thinking request.
+  # 私人高级思考模式每次请求消耗的点数。
   pro-think-cost: 6
-  # Economy currency charged per purchased point.
+  # 每购买一点消耗的服务器货币金额。
   cost-per-point: 100.0
-  # Maximum points purchasable per day; negative values mean unlimited.
+  # 每日可购买的最大点数，负数表示不限。
   max-buy-per-day: 20
 
-# Request rate limits
+# 请求频率限制
 rate-limit:
-  # Enable per-player request rate limits.
+  # 启用每位玩家的请求频率限制。
   enabled: true
-  # Requests allowed per player in a rolling 60-second window.
+  # 每位玩家在滚动 60 秒内允许发送的请求数。
   per-minute: 3
 
-# Daily usage limits
+# 每日用量限制
 daily-limit:
-  # Enable daily usage limits; permission-group point quotas are configured below.
+  # 启用每日用量限制，各权限组的点数额度在下方配置。
   enabled: true
 
-# Permission groups
+# 权限组
 permissions:
-  # Default fallback group; other groups match their permission node.
-  # max-points: daily quota (-1 unlimited); max-question-length: question length (0 unlimited).
-  # max-history: private history round limit; 0 retains no history.
+  # 未匹配其他组时使用 default，其他组按各自的权限节点匹配。
+  # max-points 为每日额度，-1 表示不限。max-question-length 为问题长度上限，0 表示不限。
+  # max-context-rounds 控制该权限组的私人对话上下文轮数。设为 0 时不回放历史消息，已有记录仍保存在 SQLite 中。
+  # max-sessions 是同时可保留的私人会话数，至少为 1。未设置的组使用 default 组的值。
+  # 玩家同时匹配多个组时，使用配置顺序中最后匹配的组。
   groups:
     default:
       max-points: 10
       max-question-length: 200
-      max-history: 5
+      max-context-rounds: 5
+      max-sessions: 10
     vip:
       permission: "mcai.group.vip"
       max-points: 50
       max-question-length: 500
-      max-history: 10
+      max-context-rounds: 10
+      max-sessions: 30
     admin:
       permission: "mcai.group.admin"
       max-points: -1
       max-question-length: 0
-      max-history: 20
+      max-context-rounds: 20
+      max-sessions: 100
 
-# Interaction sounds
+# 交互音效
 sounds:
-  # Enable interaction sounds.
+  # 启用交互音效。
   enabled: true
-  # Global volume multiplier, multiplied by each sound's volume.
+  # 全局音量系数，与每个音效的音量相乘。
   global-volume: 0.5
-  # Global pitch multiplier, multiplied by each sound's pitch.
-  # sound uses Bukkit Sound enum names; volume and pitch are per-sound settings.
+  # 全局音调系数，与每个音效的音调相乘。
+  # sound 使用 Bukkit Sound 枚举名，volume 和 pitch 分别控制各音效的音量和音调。
   global-pitch: 1.0
   menu-open: {sound: "BLOCK_CHEST_OPEN", volume: 0.6, pitch: 1.0}
   button-click: {sound: "UI_BUTTON_CLICK", volume: 0.4, pitch: 1.2}

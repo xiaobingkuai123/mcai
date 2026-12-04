@@ -2,11 +2,11 @@ package cn.xiaobingkuai123.mcai;
 
 import cn.xiaobingkuai123.mcai.adapter.ApiAdapter;
 import org.bukkit.configuration.ConfigurationSection;
-import org.bukkit.configuration.file.YamlConfiguration;
 
-import java.io.File;
+
+
 import java.io.IOException;
-import java.nio.file.*;
+
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -23,7 +23,7 @@ public final class PublicAiManager {
     private volatile DecisionState decisionState = DecisionState.NONE;
     private volatile Object activeRequestToken;
     private long sessionId;
-    private long minimumDeliverySession;
+    private long databaseSessionId;
     private record PendingCharge(EconomyManager.Charge charge, int cost) {}
     private final java.util.Map<Object, PendingCharge> pendingRefunds = new java.util.HashMap<>();
     private long decisionId;
@@ -31,21 +31,16 @@ public final class PublicAiManager {
     private volatile boolean stopped;
     private volatile boolean initialized;
     private volatile boolean loading;
-    private final File stateFile;
+
     private volatile Method placeholderMethod;
     private volatile boolean placeholderAvailable;
-    private final CountDownLatch loadComplete = new CountDownLatch(1);
-    private final ExecutorService persistence = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "mcai-public-save"); t.setDaemon(true); return t;
-    });
-    private final Object persistenceLock = new Object();
     private final ScheduledExecutorService decisionTimer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "mcai-public-decision"); t.setDaemon(true); return t;
     });
     private ScheduledFuture<?> decisionTimeoutTask;
 
     record Settings(boolean enabled, String trigger, int cost, String contextTemplate,
-            ConversationHistory.Mode mode, int maxRounds, boolean persistent,
+            ConversationHistory.Mode mode, int maxRounds,
             String audience, int bufferPoints, long flushMillis, ChatManager.ApiRequestProfile profile, String display) {
         static Settings read(McAI plugin) {
             ConfigurationSection c = plugin.getConfig();
@@ -73,10 +68,10 @@ public final class PublicAiManager {
             McAI.validateRequest(profile.adapter(), profile.apiKey(), profile.baseUrl(), profile.model(), profile.maxTokens(), thinking, budget, effort, display);
             return new Settings(publicAi.getBoolean("enabled", true), publicAi.getString("trigger", "AI"),
                     Math.max(0, publicAi.getInt("cost-points", 1)), publicAi.getString("context.player-template", "{player}"),
-                    "accumulate".equalsIgnoreCase(publicAi.getString("history.mode", "sliding"))
+                    "accumulate".equalsIgnoreCase(c.getString("ai.sessions.context.mode", "sliding"))
                             ? ConversationHistory.Mode.ACCUMULATE : ConversationHistory.Mode.SLIDING,
-                    Math.max(1, publicAi.getInt("history.max-rounds", 20)),
-                    publicAi.getBoolean("history.persistence.enabled", false),
+                    Math.max(1, publicAi.getInt("context.max-rounds", 20)),
+
                     "asker".equalsIgnoreCase(publicAi.getString("streaming.audience", "all")) ? "asker" : "all",
                     Math.max(1, publicAi.getInt("streaming.buffer-code-points", 96)),
                     Math.max(1, publicAi.getLong("streaming.flush-interval-ms", 500)), profile,
@@ -98,42 +93,31 @@ public final class PublicAiManager {
     PublicAiManager(McAI plugin) {
         this.plugin = plugin;
         settings = Settings.read(plugin);
-        stateFile = new File(plugin.getDataFolder(), "public-ai-state.yml");
         history = new ConversationHistory(settings.mode(), settings.maxRounds());
         cachePlaceholderMethod();
         loading = true;
-        try {
-            plugin.schedulerAdapter.runAsync(() -> {
-                try {
-                    synchronized (stateLock) {
-                    if (!settings.persistent()) plugin.historyPersistence.deletePublic();
-                    ConversationHistory loaded = settings.persistent()
-                            ? plugin.historyPersistence.loadPublic(settings.mode(), settings.maxRounds())
-                            : new ConversationHistory(settings.mode(), settings.maxRounds());
-                    boolean locked = stateFile.isFile()
-                            && YamlConfiguration.loadConfiguration(stateFile).getBoolean("locked", false);
+        plugin.sessions.loadActiveSession(ConversationOwner.publicAi())
+                .thenCombine(plugin.sessions.isLocked(ConversationOwner.publicAi()), (session, locked) -> {
                     synchronized (stateLock) {
                         if (!stopped) {
-                            if (sessionId == 0) {
-                                history = loaded;
-                                if (locked) decisionState = DecisionState.LOCKED;
-                            }
+                            loadSession(session);
+                            decisionState = locked ? DecisionState.LOCKED : DecisionState.NONE;
                             initialized = true;
                         }
                         loading = false;
                     }
-                    }
-                } finally {
-                    loadComplete.countDown();
-                }
-            });
-        } catch (RuntimeException error) {
-            loading = false;
-            loadComplete.countDown();
-            throw error;
-        }
+                    return null;
+                }).exceptionally(error -> {
+                    loading = false;
+                    plugin.getLogger().warning("Unable to load public AI session");
+                    return null;
+                });
     }
 
+    private void loadSession(ConversationRepository.Session session) {
+        databaseSessionId = session.ref().id();
+        history = ConversationHistory.fromMessages(settings.mode(), settings.maxRounds(), session.messages());
+    }
     private void cachePlaceholderMethod() {
         try {
             if (org.bukkit.Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
@@ -204,6 +188,7 @@ public final class PublicAiManager {
 
     private String checkRequestState() {
         if (stopped) return "public-ai-disabled";
+        if (loading) return "public-ai-busy";
         return switch (decisionState) {
             case LOCKED -> "public-ai-locked";
             case PENDING, CHECKING_ADMINS -> "public-ai-pending";
@@ -276,9 +261,10 @@ public final class PublicAiManager {
             String question, String prompt, EconomyManager.Charge charge,
             org.bukkit.command.ConsoleCommandSender console) {
         ConversationHistory memory;
+        long databaseId;
         synchronized (stateLock) {
             if (!active(token, session)) throw new CancellationException("Stale public request");
-            memory = history; launchedTokens.add(token);
+            memory = history; databaseId = databaseSessionId; launchedTokens.add(token);
             if (charge != null) pendingRefunds.put(token, new PendingCharge(charge, current.cost()));
         }
         java.util.function.BooleanSupplier valid = () -> deliveryValid(session);
@@ -287,21 +273,33 @@ public final class PublicAiManager {
         try {
             plugin.schedulerAdapter.runAsync(() -> {
                 boolean success = false;
+                ConversationTitleService.Claim title = null;
                 try {
-                    ApiAdapter.AdapterResponse response = plugin.chatManager.callApi(current.profile(), memory, prompt,
-                            stream == null ? null : stream::accept, () -> active(token, session));
+                    var profile = current.profile();
+                    int titleLength = plugin.getConfig().getInt("ai.sessions.title.max-length", 28);
+                    if (active(token, session) && plugin.getConfig().getBoolean("ai.sessions.title.enabled", true)) {
+                        title = plugin.titles.claim(ConversationOwner.publicAi(), databaseId, question, titleLength).join();
+                    }
+                    ApiAdapter.AdapterResponse response = plugin.chatManager.callApi(profile, memory, prompt,
+                            stream == null ? null : stream::accept, () -> active(token, session), title != null);
                     ChatManager.requireAccepted(response);
                     if (response.completionStatus() == ApiAdapter.CompletionStatus.REFUSED && (response.content() == null || response.content().isBlank()))
-                        response = new ApiAdapter.AdapterResponse(ChatManager.visibleContent(response), response.reasoning(), response.cacheUsage(), response.reasoningSignature(), response.contentBlocks(), response.completionStatus(), response.finishReason(), response.tokenUsage());
+                        response = new ApiAdapter.AdapterResponse(ChatManager.visibleContent(response), response.reasoning(), response.cacheUsage(), response.reasoningSignature(), response.contentBlocks(), response.completionStatus(), response.finishReason(), response.tokenUsage(), response.generatedTitle(), response.providerMetadataJson());
                     if (response.content() == null || response.content().isBlank()) throw new IOException("Empty public answer");
-                    completeRequest(token, session, current, prompt, response, stream, console);
+                    completeRequest(token, session, databaseId, current, prompt, response, stream, console);
+                    plugin.titles.generate(title, profile.providerName(), profile.adapter(), profile.baseUrl(),
+                            profile.apiKey(), profile.model(), question, response.content(), response.generatedTitle(),
+                            titleLength, plugin.getConfig().getInt("ai.sessions.title.max-output-tokens", 64));
                     success = true;
                 } catch (Exception error) {
                     if (stream != null) stream.abort();
                     if (active(token, session)) broadcastToAll(error instanceof ChatManager.ResponseStatusException state
                             ? "AI response: " + state.status : plugin.languageManager.get("public-ai-request-failed"), null);
                 } finally {
-                    if (!success) refundIfPending(token);
+                    if (!success) {
+                        plugin.titles.finish(title, "");
+                        refundIfPending(token);
+                    }
                     synchronized (stateLock) {
                         if (activeRequestToken == token) activeRequestToken = null;
                     }
@@ -318,24 +316,24 @@ public final class PublicAiManager {
         }
     }
 
-    private void completeRequest(Object token, long session, Settings current, String prompt,
+    private void completeRequest(Object token, long session, long databaseId, Settings current, String prompt,
             ApiAdapter.AdapterResponse response, PublicStream stream, org.bukkit.command.ConsoleCommandSender console) {
+        var profile = current.profile();
+        var round = ChatManager.completedRound(profile.providerName(), profile.adapter(), prompt, response.content(), response);
+        long now = System.currentTimeMillis();
+        var rows = round.stream().map(message -> new ConversationHistory.Message(message, now)).toList();
+        CompletableFuture<Void> commit;
         synchronized (stateLock) {
             if (!active(token, session)) throw new CancellationException("Stale public session");
-            if (!response.accepted()) throw new IllegalStateException("Unsuccessful public response");
-            java.util.ArrayList<ApiAdapter.Message> round = new java.util.ArrayList<>();
-            round.add(new ApiAdapter.Message("user", prompt));
-            if ((current.profile().adapter() instanceof cn.xiaobingkuai123.mcai.adapter.AnthropicAdapter
-                    || current.profile().adapter() instanceof cn.xiaobingkuai123.mcai.adapter.GeminiAdapter)
-                    && !response.contentBlocks().isEmpty()) {
-                round.addAll(response.contentBlocks());
-                if (response.completionStatus() == ApiAdapter.CompletionStatus.REFUSED && response.contentBlocks().stream().noneMatch(b -> "text".equals(b.blockType()) && !b.content().isBlank()))
-                    round.add(new ApiAdapter.Message("assistant", response.content()));
-            } else round.add(new ApiAdapter.Message("assistant", response.content()));
+            commit = plugin.sessions.appendRound(ConversationOwner.publicAi(), databaseId, rows,
+                    profile.providerName(), profile.model(), () -> !stopped && activeRequestToken == token);
+        }
+        commit.join();
+        synchronized (stateLock) {
+            if (!active(token, session)) return;
             history.addRound(round);
             pendingRefunds.remove(token);
         }
-        persistSnapshot();
         String summary = publicSummary(current, response.reasoning());
         if (stream != null) stream.finish();
         deliverResult(plugin.schedulerAdapter, () -> deliveryValid(session), console,
@@ -460,27 +458,27 @@ public final class PublicAiManager {
     }
 
     private void resetSession(long decision) {
+        CompletableFuture<ConversationRef> reset;
         synchronized (stateLock) {
             if (stopped || decisionId != decision || decisionState != DecisionState.PENDING) return;
-            cancelDecisionTimeoutLocked();
-            history.reset(); ++sessionId; ++decisionId;
-            plugin.historyPersistence.deletePublic();
-            activeRequestToken = null; decisionAdmins.clear(); decisionState = DecisionState.NONE;
+            reset = changeSession(null, false);
         }
-        persistSnapshot();
-        broadcastToAll(plugin.languageManager.get("public-ai-session-reset"), null);
+        reset.thenAccept(ref -> broadcastToAll(plugin.languageManager.get("public-ai-session-reset"), null));
     }
 
     private void lockSession(long decision, String key) {
         synchronized (stateLock) {
             if (stopped || decisionId != decision || decisionState != DecisionState.PENDING) return;
             cancelDecisionTimeoutLocked();
-            decisionState = DecisionState.LOCKED; ++decisionId; decisionAdmins.clear();
+            decisionState = DecisionState.LOCKED;
+            ++decisionId;
+            decisionAdmins.clear();
+            plugin.sessions.setLocked(ConversationOwner.publicAi(), true).whenComplete((ignored, error) -> {
+                if (error != null) plugin.getLogger().warning(plugin.languageManager.get("public-ai-save-failed"));
+                else broadcastToAll(plugin.languageManager.get(key), null);
+            });
         }
-        persistSnapshot();
-        broadcastToAll(plugin.languageManager.get(key), null);
     }
-
     void onDecisionTimeout(long decision) { lockSession(decision, "public-ai-decision-timeout"); }
 
     private void tell(org.bukkit.command.CommandSender sender, String key) { sender.sendMessage(plugin.languageManager.get(key)); }
@@ -660,44 +658,10 @@ public final class PublicAiManager {
             history.reconfigure(next.mode(), next.maxRounds());
             settings = next;
             refunds = invalidateRequests();
-            if (!next.persistent()) plugin.historyPersistence.deletePublic();
+
         }
         refundAll(refunds);
         publicStreams.forEach(PublicStream::abort);
-        persistSnapshot();
-    }
-
-    private void persistSnapshot() {
-        synchronized (stateLock) {
-            List<ConversationHistory.Message> snapshot = history.persistedMessages();
-            boolean saveHistory = settings.persistent();
-            boolean locked = decisionState == DecisionState.LOCKED;
-            long version = plugin.historyPersistence.reservePublicSave();
-            persistence.execute(() -> {
-                synchronized (persistenceLock) {
-                    try {
-                        if (saveHistory) plugin.historyPersistence.savePublicMessages(snapshot, version);
-                        else plugin.historyPersistence.deletePublicIfCurrent(version);
-                        saveLocked(locked);
-                    } catch (IOException error) {
-                        plugin.getLogger().warning(plugin.languageManager.get("public-ai-save-failed"));
-                    }
-                }
-            });
-        }
-    }
-
-    private void saveLocked(boolean locked) throws IOException {
-        if (!locked) { Files.deleteIfExists(stateFile.toPath()); return; }
-        Files.createDirectories(stateFile.toPath().getParent());
-        YamlConfiguration yaml = new YamlConfiguration();
-        yaml.set("version", 1); yaml.set("locked", true);
-        Path temporary = Path.of(stateFile + ".tmp");
-        yaml.save(temporary.toFile());
-        try { Files.move(temporary, stateFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE); }
-        catch (AtomicMoveNotSupportedException ignored) {
-            Files.move(temporary, stateFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        }
     }
 
     private void refundIfPending(Object token) {
@@ -709,7 +673,7 @@ public final class PublicAiManager {
     }
 
     private List<PendingCharge> invalidateRequests() {
-        minimumDeliverySession = sessionId;
+
         List<PendingCharge> refunds = List.copyOf(pendingRefunds.values());
         pendingRefunds.clear();
         return refunds;
@@ -721,20 +685,50 @@ public final class PublicAiManager {
         }
     }
 
-    void clearHistory() {
+    CompletableFuture<ConversationRef> clearHistory() { return changeSession(null, true); }
+
+    CompletableFuture<ConversationRef> switchSession(long id) { return changeSession(id, false); }
+
+    CompletableFuture<ConversationRef> newSession() { return changeSession(null, false); }
+
+    private CompletableFuture<ConversationRef> changeSession(Long target, boolean clear) {
+        return changeSession(target, clear, false);
+    }
+
+    CompletableFuture<ConversationRef> deleteSession(long id) { return changeSession(id, false, true); }
+
+    private CompletableFuture<ConversationRef> changeSession(Long target, boolean clear, boolean delete) {
+        var owner = ConversationOwner.publicAi();
         List<PendingCharge> refunds;
+        CompletableFuture<ConversationRepository.Session> change;
         synchronized (stateLock) {
-            history.reset(); ++sessionId; ++decisionId;
-            plugin.historyPersistence.deletePublic();
+            if (stopped || !initialized || loading) return CompletableFuture.failedFuture(new IllegalStateException("Public AI session is busy"));
+            loading = true;
+            ++sessionId;
+            ++decisionId;
             cancelDecisionTimeoutLocked();
-            activeRequestToken = null; decisionState = DecisionState.NONE; decisionAdmins.clear();
+            activeRequestToken = null;
+            decisionAdmins.clear();
             refunds = invalidateRequests();
+            if (delete) change = plugin.sessions.deleteConversation(owner, target).thenCompose(ref -> plugin.sessions.loadActiveSession(owner));
+            else if (clear) change = plugin.sessions.deleteAllConversations(owner).thenCompose(ref -> plugin.sessions.loadActiveSession(owner));
+            else if (target == null) change = plugin.sessions.createConversation(owner).thenCompose(ref -> plugin.sessions.loadActiveSession(owner));
+            else change = plugin.sessions.setActiveConversation(owner, target).thenCompose(rows -> plugin.sessions.loadActiveSession(owner));
+            if (clear) change = change.thenCompose(session -> plugin.sessions.setLocked(owner, false).thenApply(ignored -> session));
         }
         refundAll(refunds);
         publicStreams.forEach(PublicStream::abort);
-        persistSnapshot();
+        return change.whenComplete((session, error) -> {
+            synchronized (stateLock) {
+                if (!stopped && error == null) {
+                    loadSession(session);
+                    if (clear || decisionState != DecisionState.LOCKED) decisionState = DecisionState.NONE;
+                } else if (decisionState != DecisionState.LOCKED) decisionState = DecisionState.NONE;
+                loading = false;
+            }
+            if (error != null) plugin.getLogger().warning("Unable to change public AI session");
+        }).thenApply(ConversationRepository.Session::ref);
     }
-
     void onViewerQuit(org.bukkit.entity.Player player) {
         // PlayerQuitEvent runs on this player's owning thread; never cancel the shared request.
         publicStreams.forEach(stream -> stream.bars.remove(player));
@@ -754,11 +748,6 @@ public final class PublicAiManager {
     }
 
     void shutdown() {
-        try {
-            loadComplete.await(30, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
         List<PendingCharge> refunds;
         synchronized (stateLock) {
             if (stopped) return;
@@ -769,13 +758,6 @@ public final class PublicAiManager {
         publicStreams.forEach(PublicStream::abort);
         synchronized (stateLock) { cancelDecisionTimeoutLocked(); }
         deliveries.clear();
-        persistSnapshot();
         decisionTimer.shutdownNow();
-        persistence.shutdown();
-        try {
-            if (!persistence.awaitTermination(30, TimeUnit.SECONDS)) {
-                plugin.getLogger().warning(plugin.languageManager.get("public-ai-save-failed"));
-            }
-        } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 }

@@ -72,7 +72,13 @@ public final class GeminiCachedContentManager implements AutoCloseable {
                 previous = new JsonObject(); previous.addProperty("role", role);
                 previous.add("parts", new JsonArray()); contents.add(previous);
             }
-            previous.getAsJsonArray("parts").add(part);
+            JsonElement metadata = JsonParser.parseString(message.providerMetadataJson());
+            JsonArray parts = previous.getAsJsonArray("parts");
+            if ("model".equals(role) && metadata.isJsonArray() && !metadata.getAsJsonArray().isEmpty()) {
+                parts.addAll(metadata.getAsJsonArray());
+            } else {
+                parts.add(part);
+            }
         }
         if (!systems.isEmpty()) { JsonObject system = new JsonObject(); system.add("parts", systems); body.add("systemInstruction", system); }
         body.add("contents", contents); body.addProperty("ttl", "3600s");

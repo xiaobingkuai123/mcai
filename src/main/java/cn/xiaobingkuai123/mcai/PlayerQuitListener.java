@@ -1,11 +1,31 @@
 package cn.xiaobingkuai123.mcai;
 import org.bukkit.event.*;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import java.util.UUID;
 
 public class PlayerQuitListener implements Listener {
     private final McAI plugin;
     public PlayerQuitListener(McAI plugin) { this.plugin = plugin; }
+
+    @EventHandler
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        var player = event.getPlayer();
+        UUID id = player.getUniqueId();
+        long generation = plugin.playerHistoryGeneration(id);
+        plugin.sessions.loadActiveSession(ConversationOwner.player(id)).whenComplete((session, error) -> {
+            if (error != null || !plugin.isEnabled()) return;
+            plugin.schedulerAdapter.runTask(player, () -> {
+                if (!player.isOnline() || !player.hasPermission("mcai.use")) return;
+                synchronized (plugin.playerHistoryLock(id)) {
+                    if (plugin.playerHistoryGeneration(id) != generation || plugin.activePlayerRequests.containsKey(id)) return;
+                    plugin.activeSessionIds.put(id, session.ref().id());
+                    plugin.conversationMemories.put(id, ConversationHistory.fromMessages(plugin.historyMode,
+                            plugin.economyManager.getConversationRoundLimit(player), session.messages()));
+                }
+            });
+        });
+    }
 
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
@@ -20,18 +40,10 @@ public class PlayerQuitListener implements Listener {
 
         synchronized (plugin.playerHistoryLock(playerId)) {
             plugin.invalidatePlayerRequests(playerId);
-            ConversationHistory memory = plugin.conversationMemories.remove(playerId);
-            if (plugin.historyPersistence != null) {
-                // Synchronous coordinated commit finishes before the next login can load history.
-                long version = plugin.historyPersistence.reserveSave(playerId);
-                if (plugin.historyPersistenceEnabled && memory != null && plugin.schedulerAdapter != null) {
-                    var snapshot = memory.persistedMessages();
-                    HistoryPersistence persistence = plugin.historyPersistence;
-                    try { persistence.saveMessages(playerId, snapshot, version); }
-                    catch (Exception error) { plugin.getLogger().warning("Unable to save player history on quit"); }
-                }
-            }
+            plugin.conversationMemories.remove(playerId);
+            plugin.activeSessionIds.remove(playerId);
         }
+        plugin.sessionViews.remove(playerId);
         plugin.rateLimiter.remove(playerId);
         plugin.waitingInputType.remove(playerId);
         plugin.selectedChatMode.remove(playerId);

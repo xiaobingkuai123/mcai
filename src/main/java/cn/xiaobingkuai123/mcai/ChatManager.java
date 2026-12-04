@@ -44,7 +44,6 @@ public class ChatManager {
 
         boolean streaming = plugin.getConfig().getBoolean("ai.adapters.request.streaming", true)
                 && plugin.getConfig().getBoolean("ai.personal.streaming.enabled", true);
-        boolean isThinking = mode.endsWith("_think");
 
         if (!economyManager.canStartConversationRound(player)) {
             plugin.activePlayerRequests.remove(playerId, requestToken);
@@ -79,47 +78,62 @@ public class ChatManager {
 
         final int modeCostFinal = modeCost;
         Runnable worker = () -> {
+            ConversationTitleService.Claim title = null;
+            boolean titleScheduled = false;
             try {
-                ApiAdapter.AdapterResponse response = callApi(
-                        playerId, question, mode, maxHist,
-                        output == null ? null : output::accept,
-                        () -> plugin.isEnabled() && plugin.activePlayerRequests.get(playerId) == requestToken);
-
-                if (output != null && output.isClosed()) {
-                    throw new CancellationException("Player stream closed");
+                ConversationOwner owner = ConversationOwner.player(playerId);
+                ConversationRepository.Session session = plugin.sessions.loadActiveSession(owner).join();
+                long sessionId = session.ref().id();
+                ConversationHistory memory = ConversationHistory.fromMessages(plugin.historyMode, maxHist, session.messages());
+                synchronized (plugin.playerHistoryLock(playerId)) {
+                    ensureActive(playerId, requestToken);
+                    plugin.activeSessionIds.put(playerId, sessionId);
                 }
+                java.util.function.BooleanSupplier active = () -> plugin.isEnabled()
+                        && plugin.activePlayerRequests.get(playerId) == requestToken
+                        && plugin.playerHistoryGeneration(playerId) == historyGeneration
+                        && Objects.equals(plugin.activeSessionIds.get(playerId), sessionId);
+                McAI.PersonalMode configured = personalMode(mode);
+                title = claimTitle(owner, session.ref(), question);
+                ApiAdapter.AdapterResponse response = callPersonalApi(memory, configured, question, mode,
+                        output == null ? null : output::accept, active, title != null);
 
+                if (output != null && output.isClosed()) throw new CancellationException("Player stream closed");
                 requireAccepted(response);
                 String answer = visibleContent(response);
                 String reasoning = response.reasoning();
+                if (answer == null || answer.isBlank()) throw new IOException("AI returned an empty answer");
 
-                if (answer == null || answer.isBlank()) {
-                    throw new IOException("AI returned an empty answer");
-                }
-
-                ConversationHistory memory;
+                List<ApiAdapter.Message> completedRound = completedRound(configured.provider(), configured.adapter(), question, answer, response);
+                long now = System.currentTimeMillis();
+                List<ConversationHistory.Message> rows = completedRound.stream()
+                        .map(message -> new ConversationHistory.Message(message, now)).toList();
+                java.util.concurrent.CompletableFuture<Void> write;
                 synchronized (plugin.playerHistoryLock(playerId)) {
-                ensureActive(playerId, requestToken);
-                memory = conversationMemory(playerId, maxHist);
-                List<ApiAdapter.Message> completedRound = new ArrayList<>();
-                completedRound.add(new ApiAdapter.Message("user", question));
-                if ((isAnthropicMode(mode) || isGeminiMode(mode)) && !response.contentBlocks().isEmpty()) {
-                    completedRound.addAll(response.contentBlocks());
-                    if (response.completionStatus() == ApiAdapter.CompletionStatus.REFUSED && response.contentBlocks().stream().noneMatch(b -> "text".equals(b.blockType()) && !b.content().isBlank()))
-                        completedRound.add(new ApiAdapter.Message("assistant", answer));
-                } else {
-                    if (isAnthropicMode(mode) && response.reasoning() != null && response.reasoningSignature() != null) {
-                        completedRound.add(new ApiAdapter.Message("assistant", response.reasoning(), "thinking", response.reasoningSignature()));
-                    }
-                    completedRound.add(new ApiAdapter.Message("assistant", answer));
-                }
-                memory.addRound(completedRound);
-                if (plugin.historyPersistenceEnabled && plugin.historyPersistence != null) {
                     ensureActive(playerId, requestToken);
-                    try { plugin.historyPersistence.save(playerId, memory); }
-                    catch (Exception e) { plugin.getLogger().warning("Unable to save conversation history"); }
+                    write = plugin.sessions.appendRound(owner, sessionId, rows, configured.provider(), configured.model(), active);
                 }
+                try {
+                    write.join();
+                } catch (java.util.concurrent.CompletionException failure) {
+                    if (failure.getCause() instanceof CancellationException canceled) throw canceled;
+                    plugin.getLogger().log(java.util.logging.Level.WARNING, "Unable to save conversation round", failure);
+                    plugin.schedulerAdapter.runTask(player, () -> {
+                        if (player.isOnline() && plugin.playerHistoryGeneration(playerId) == historyGeneration) {
+                            PlayerStreamOutput.sendText(plugin, player, "answer-label", answer, ChatColor.WHITE);
+                            player.sendMessage(plugin.languageManager.get("session-save-failed"));
+                        }
+                    });
+                    if (output != null) output.fail(plugin.languageManager.get("session-save-failed"));
+                    return;
                 }
+                synchronized (plugin.playerHistoryLock(playerId)) {
+                    ensureActive(playerId, requestToken);
+                    memory.addRound(completedRound);
+                    plugin.conversationMemories.put(playerId, memory);
+                }
+                generateTitle(title, configured, question, answer, response);
+                titleScheduled = true;
                 String displayAnswer = answer;
                 if (plugin.historyMode == ConversationHistory.Mode.ACCUMULATE) {
                     int roundLimit = maxHist;
@@ -129,10 +143,6 @@ public class ChatManager {
 
 
                 if (plugin.logToConsole) {
-                    if (displaysThinking(mode) && reasoning != null && !reasoning.isBlank()) {
-                        plugin.getLogger().info("[" + plugin.languageManager.get("log-console-reasoning")
-                                + "] -> " + playerName + ": " + redactLog(ChatColor.stripColor(reasoning)));
-                    }
                     plugin.getLogger().info("[" + plugin.languageManager.get("log-response-prefix")
                             + "] -> " + playerName + ": " + redactLog(ChatColor.stripColor(answer)));
                 }
@@ -145,7 +155,7 @@ public class ChatManager {
                     final String finalAnswer = displayAnswer;
                     plugin.schedulerAdapter.runTask(player, () -> {
                         if (!player.isOnline() || plugin.playerHistoryGeneration(playerId) != historyGeneration) return;
-                        if (isThinking && displaysThinking(mode) && finalReasoning != null && !finalReasoning.isBlank()) {
+                        if (configured.thinking() && displaysThinking(mode) && finalReasoning != null && !finalReasoning.isBlank()) {
                             plugin.soundManager.playReasoningDone(player);
                             PlayerStreamOutput.sendText(plugin, player,
                                     "reasoning-summary-label", finalReasoning, ChatColor.GRAY);
@@ -183,6 +193,7 @@ public class ChatManager {
                     }
                 }
             } finally {
+                if (!titleScheduled) plugin.titles.finish(title, "");
                 Runnable cleanup = () -> {
                     if (output != null) plugin.activeStreamOutputs.remove(playerId, output);
                     plugin.activePlayerRequests.remove(playerId, requestToken);
@@ -288,67 +299,63 @@ public class ChatManager {
         return plugin.languageManager.get(streaming ? "stream-failed" : "api-error");
     }
 
+    private final java.util.concurrent.atomic.AtomicReference<Object> consoleRequest = new java.util.concurrent.atomic.AtomicReference<>();
+
+    void invalidateConsoleRequest() {
+        consoleRequest.set(null);
+    }
+
     public void askConsole(String question, boolean isPro, boolean isThinking) {
-        String mode = isPro ? (isThinking ? "pro_think" : "pro") : (isThinking ? "normal_think" : "normal");
-        plugin.schedulerAdapter.runAsync(() -> {
-            ConversationHistory.Mode historyMode = plugin.historyMode;
-            ConversationHistory memory;
-            ConsoleRoundLimit.Reservation reservation;
-            synchronized (plugin.consoleRoundLimit) {
-                memory = conversationMemory(McAI.CONSOLE_UUID, plugin.consoleMaxHistory);
-                reservation = plugin.consoleRoundLimit.reserve(
-                        memory.roundCount(), plugin.consoleMaxHistory, historyMode);
-            }
-            if (reservation == null) {
-                plugin.getLogger().warning(plugin.languageManager.get(
-                        "console-round-limit-reached", "limit", String.valueOf(plugin.consoleMaxHistory)));
-                return;
-            }
-            boolean completed = false;
-            boolean reserved = reservation.counted();
-            try {
-                ApiAdapter.AdapterResponse response = callApi(McAI.CONSOLE_UUID, question, mode, plugin.consoleMaxHistory, null, plugin::isEnabled);
-                requireAccepted(response);
-                String answer = visibleContent(response);
-                if (answer == null || answer.isBlank()) {
-                    plugin.getLogger().warning("AI returned an empty answer");
-                    return;
-                }
-                List<ApiAdapter.Message> completedRound = new ArrayList<>();
-                completedRound.add(new ApiAdapter.Message("user", question));
-                if ((isAnthropicMode(mode) || isGeminiMode(mode)) && !response.contentBlocks().isEmpty()) {
-                    completedRound.addAll(response.contentBlocks());
-                    if (response.completionStatus() == ApiAdapter.CompletionStatus.REFUSED && response.contentBlocks().stream().noneMatch(b -> "text".equals(b.blockType()) && !b.content().isBlank()))
-                        completedRound.add(new ApiAdapter.Message("assistant", answer));
-                } else {
-                    if (isAnthropicMode(mode) && response.reasoning() != null && response.reasoningSignature() != null) {
-                        completedRound.add(new ApiAdapter.Message("assistant", response.reasoning(), "thinking", response.reasoningSignature()));
+        String mode = (isPro ? "pro" : "normal") + (isThinking ? "_think" : "");
+        Object token = new Object();
+        if (!consoleRequest.compareAndSet(null, token)) {
+            plugin.getLogger().warning(plugin.languageManager.get("stream-busy"));
+            return;
+        }
+        java.util.function.BooleanSupplier active = () -> plugin.isEnabled() && consoleRequest.get() == token;
+        try {
+            plugin.schedulerAdapter.runAsync(() -> {
+                ConversationTitleService.Claim title = null;
+                boolean titleScheduled = false;
+                try {
+                    ConversationOwner owner = ConversationOwner.console();
+                    var session = plugin.sessions.loadActiveSession(owner).join();
+                    var configured = personalMode(mode);
+                    var memory = ConversationHistory.fromMessages(plugin.historyMode, plugin.consoleMaxHistory, session.messages());
+                    if (!memory.canAddRound()) {
+                        plugin.getLogger().warning(plugin.languageManager.get("console-round-limit-reached",
+                                "limit", String.valueOf(plugin.consoleMaxHistory)));
+                        return;
                     }
-                    completedRound.add(new ApiAdapter.Message("assistant", answer));
+                    if (!active.getAsBoolean()) return;
+                    title = claimTitle(owner, session.ref(), question);
+                    var response = callPersonalApi(memory, configured, question, mode, null, active, title != null);
+                    requireAccepted(response);
+                    String answer = visibleContent(response);
+                    if (answer == null || answer.isBlank()) throw new IOException("AI returned an empty answer");
+                    long now = System.currentTimeMillis();
+                    var round = completedRound(configured.provider(), configured.adapter(), question, answer, response).stream()
+                            .map(message -> new ConversationHistory.Message(message, now)).toList();
+                    plugin.sessions.appendRound(owner, session.ref().id(), round,
+                            configured.provider(), configured.model(), active).join();
+                    generateTitle(title, configured, question, answer, response);
+                    titleScheduled = true;
+                    if (active.getAsBoolean()) {
+                        plugin.getLogger().info("[" + plugin.languageManager.get("log-console-answer-prefix") + "] "
+                                + redactLog(ChatColor.stripColor(answer)));
+                    }
+                } catch (Exception error) {
+                    if (active.getAsBoolean()) plugin.getLogger().warning(plugin.languageManager.get("log-api-console-error",
+                            "error", error.getClass().getSimpleName()));
+                } finally {
+                    if (!titleScheduled) plugin.titles.finish(title, "");
+                    consoleRequest.compareAndSet(token, null);
                 }
-                synchronized (plugin.consoleRoundLimit) {
-                    if (!plugin.consoleRoundLimit.complete(reservation, memory, completedRound)) return;
-                    memory = conversationMemory(McAI.CONSOLE_UUID, plugin.consoleMaxHistory);
-                    completed = true;
-                }
-                if (plugin.historyPersistenceEnabled) {
-                    try { plugin.historyPersistence.save(McAI.CONSOLE_UUID, memory); }
-                    catch (Exception e) { plugin.getLogger().warning("Unable to save console conversation history"); }
-                }
-                if (plugin.logToConsole && displaysThinking(mode) && response.reasoning() != null && !response.reasoning().isEmpty() && isThinking) {
-                    plugin.getLogger().info("[" + plugin.languageManager.get("log-console-reasoning")
-                            + "] \n" + redactLog(ChatColor.stripColor(response.reasoning())));
-                }
-                if (plugin.logToConsole) plugin.getLogger().info("[" + plugin.languageManager.get("log-console-answer-prefix")
-                        + "] -> " + plugin.languageManager.get("console-name") + ": "
-                        + redactLog(ChatColor.stripColor(answer)));
-            } catch (Exception e) {
-                plugin.getLogger().warning(plugin.languageManager.get("log-api-console-error",
-                        "error", e.getClass().getSimpleName()));
-            } finally {
-                plugin.consoleRoundLimit.finish(reservation, completed);
-            }
-        });
+            });
+        } catch (RuntimeException schedulingError) {
+            consoleRequest.compareAndSet(token, null);
+            throw schedulingError;
+        }
     }
 
     private McAI.PersonalMode personalMode(String mode) {
@@ -361,9 +368,6 @@ public class ChatManager {
         return selected;
     }
 
-    private boolean isGeminiMode(String mode) { return personalMode(mode).adapter() instanceof cn.xiaobingkuai123.mcai.adapter.GeminiAdapter; }
-    private boolean isAnthropicMode(String mode) { return "anthropic".equalsIgnoreCase(personalMode(mode).provider()); }
-
     private boolean displaysThinking(String mode) {
         return !"none".equals(personalMode(mode).display());
     }
@@ -371,24 +375,34 @@ public class ChatManager {
     ConversationHistory conversationMemory(UUID userId, int maxRounds) {
         synchronized (plugin.playerHistoryLock(userId)) {
         return plugin.conversationMemories.computeIfAbsent(userId, id -> {
-            if (plugin.historyPersistenceEnabled && plugin.historyPersistence != null) {
-                return plugin.historyPersistence.load(id, plugin.historyMode, Math.max(0, maxRounds));
-            }
             return new ConversationHistory(plugin.historyMode, Math.max(0, maxRounds));
         });
         }
     }
 
-    private ApiAdapter.AdapterResponse callApi(UUID userId, String question,
-            String mode, int effectiveHistory, Consumer<AiStreamClient.Delta> streamListener,
-            java.util.function.BooleanSupplier active) throws Exception {
-        boolean isThinking = mode.endsWith("_think");
-        McAI.PersonalMode configured = personalMode(mode);
-        ConversationHistory memory;
-        synchronized (plugin.playerHistoryLock(userId)) {
-            if (!active.getAsBoolean()) throw new CancellationException("Stale private request");
-            memory = conversationMemory(userId, effectiveHistory);
-        }
+    static List<ApiAdapter.Message> completedRound(String provider, ApiAdapter adapter, String question,
+            String answer, ApiAdapter.AdapterResponse response) {
+        String normalized = provider.toLowerCase(Locale.ROOT);
+        String protocol = adapter.protocolId();
+        return List.of(new ApiAdapter.Message("user", question, "text", null, normalized, protocol, "{}"),
+                new ApiAdapter.Message("assistant", answer, "text", null, normalized, protocol, response.providerMetadataJson()));
+    }
+
+    private ConversationTitleService.Claim claimTitle(ConversationOwner owner, ConversationRef ref, String question) {
+        if (!"NOT_STARTED".equals(ref.titleStatus()) || !plugin.getConfig().getBoolean("ai.sessions.title.enabled", true)) return null;
+        return plugin.titles.claim(owner, ref.id(), question, plugin.getConfig().getInt("ai.sessions.title.max-length", 28)).join();
+    }
+
+    private void generateTitle(ConversationTitleService.Claim claim, McAI.PersonalMode mode, String question,
+            String answer, ApiAdapter.AdapterResponse response) {
+        plugin.titles.generate(claim, mode, question, answer, response.generatedTitle(),
+                plugin.getConfig().getInt("ai.sessions.title.max-length", 28),
+                plugin.getConfig().getInt("ai.sessions.title.max-output-tokens", 64));
+    }
+
+    private ApiAdapter.AdapterResponse callPersonalApi(ConversationHistory memory, McAI.PersonalMode configured,
+            String question, String mode, Consumer<AiStreamClient.Delta> streamListener,
+            java.util.function.BooleanSupplier active, boolean titleEnabled) throws Exception {
         ApiRequestProfile profile = new ApiRequestProfile(configured.provider(), configured.adapter(),
                 configured.apiKey(), configured.baseUrl(), configured.model(), configured.maxTokens(),
                 plugin.getConfig().getString("ai.personal.prompt.system", ""), configured.thinking(),
@@ -409,7 +423,7 @@ public class ChatManager {
                     || "summary".equals(configured.display()) && delta.type() == AiStreamClient.EventType.ANTHROPIC_THINKING))
                 streamListener.accept(delta);
         };
-        return callApi(profile, memory, question, filtered, active);
+        return callApi(profile, memory, question, filtered, active, titleEnabled);
     }
 
     /** Immutable session-specific settings; transport/retry/sampling settings remain shared. */
@@ -422,6 +436,12 @@ public class ChatManager {
     ApiAdapter.AdapterResponse callApi(ApiRequestProfile profile, ConversationHistory memory,
             String question, Consumer<AiStreamClient.Delta> streamListener,
             java.util.function.BooleanSupplier active) throws Exception {
+        return callApi(profile, memory, question, streamListener, active, false);
+    }
+
+    ApiAdapter.AdapterResponse callApi(ApiRequestProfile profile, ConversationHistory memory,
+            String question, Consumer<AiStreamClient.Delta> streamListener,
+            java.util.function.BooleanSupplier active, boolean titleEnabled) throws Exception {
         ApiAdapter adapter = profile.adapter();
         String apiBaseUrl = profile.baseUrl();
         String apiKey = profile.apiKey();
@@ -429,7 +449,7 @@ public class ChatManager {
         List<ApiAdapter.Message> apiMessages = new ArrayList<>();
         apiMessages.add(new ApiAdapter.Message("system", profile.systemPrompt()));
 
-        apiMessages.addAll(memory.promptMessages());
+        memory.promptMessages().stream().map(message -> ProviderMetadataFilter.filter(message, profile.providerName(), adapter.protocolId())).forEach(apiMessages::add);
         apiMessages.add(new ApiAdapter.Message("user", question));
 
         String cachedContent = null;
@@ -441,7 +461,7 @@ public class ChatManager {
         ApiRequestOptions options = new ApiRequestOptions(profile.temperature(), profile.topP(), profile.maxTokens(),
                 profile.timeoutSeconds(), profile.maxRetries(),
                 streamListener != null && profile.streamingEnabled(),
-                profile.thinkingEnabled(), profile.thinkingBudget(), profile.reasoningEffort(), cachedContent, profile.includeThoughts(), profile.display());
+                profile.thinkingEnabled(), profile.thinkingBudget(), profile.reasoningEffort(), cachedContent, profile.includeThoughts(), profile.display(), titleEnabled);
         java.net.http.HttpClient client = plugin.getHttpClient();
         if (client == null) throw new CancellationException("Plugin is shutting down");
         var emitted = new java.util.concurrent.atomic.AtomicBoolean();
@@ -449,7 +469,7 @@ public class ChatManager {
         GeminiCachedContentManager.CachedOperation<ApiAdapter.AdapterResponse> operation = resource -> {
             ApiRequestOptions attempt = new ApiRequestOptions(options.temperature(), options.topP(), options.maxTokens(),
                     options.timeoutSeconds(), options.maxRetries(), options.streaming(), options.thinkingEnabled(),
-                    options.thinkingBudget(), options.reasoningEffort(), resource, options.includeThoughts(), options.display());
+                    options.thinkingBudget(), options.reasoningEffort(), resource, options.includeThoughts(), options.display(), options.titleEnabled());
             HttpRequest request = adapter.buildRequest(apiBaseUrl, apiKey, model, apiMessages, attempt);
             return executeRequest(client, adapter, request, attempt, observed, active);
         };
@@ -483,7 +503,7 @@ public class ChatManager {
                         : TokenUsageParser.parse(com.google.gson.JsonParser.parseString(body).getAsJsonObject());
                 logCacheUsage(cacheUsage); logTokenUsage(tokenUsage); diagnoseStatus(response);
                 return new ApiAdapter.AdapterResponse(response.content(), response.reasoning(),
-                        cacheUsage, response.reasoningSignature(), response.contentBlocks(), response.completionStatus(), response.finishReason(), tokenUsage);
+                        cacheUsage, response.reasoningSignature(), response.contentBlocks(), response.completionStatus(), response.finishReason(), tokenUsage, response.generatedTitle(), response.providerMetadataJson());
             } catch (com.google.gson.JsonParseException | IllegalStateException e) {
                 String contentType = "unavailable";
                 plugin.getLogger().warning("AI provider returned an invalid response (content-type="

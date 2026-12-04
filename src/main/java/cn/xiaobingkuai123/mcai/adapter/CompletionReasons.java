@@ -67,7 +67,9 @@ public final class CompletionReasons {
         if(!refusal.isBlank()) { content += refusal; if(status == COMPLETED) status=REFUSED; }
         if(!deepSeek && content.isBlank() && status == COMPLETED) throw new ProtocolException("Chat response contains neither content nor refusal");
         String reasoning=optionalString(message,"reasoning_content");
-        return new ApiAdapter.AdapterResponse(content,reasoning.isEmpty()?null:reasoning,CacheUsageParser.parse(root),null,java.util.List.of(),status,reason,TokenUsageParser.parse(root));
+        return new ApiAdapter.AdapterResponse(content, reasoning.isEmpty() ? null : reasoning,
+                CacheUsageParser.parse(root), null, java.util.List.of(), status, reason,
+                TokenUsageParser.parse(root), deepSeek ? optionalString(message, "title") : null, message.toString());
         } catch (RuntimeException e) { throw new ProtocolException("Invalid Chat response fields", e); }
     }
 }

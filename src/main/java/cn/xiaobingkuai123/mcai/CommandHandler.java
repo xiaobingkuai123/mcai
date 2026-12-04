@@ -50,11 +50,13 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
             case "buy" -> handleBuy(player, args, argIndex);
             case "give" -> handleGive(player, args, argIndex);
             case "take" -> handleTake(player, args, argIndex);
-            case "clear" -> {
-                plugin.clearPlayerHistory(player.getUniqueId());
-                player.sendMessage(plugin.languageManager.get("history-cleared"));
-                plugin.soundManager.playHistoryCleared(player);
-            }
+            case "clear" -> plugin.clearPlayerHistory(player.getUniqueId()).whenComplete((ref, error) -> {
+                if (plugin.isEnabled()) plugin.schedulerAdapter.runTask(player, () -> {
+                    if (!player.isOnline() || !player.hasPermission("mcai.use")) return;
+                    player.sendMessage(plugin.languageManager.get(error == null ? "history-cleared" : "gui-session-load-failed"));
+                    if (error == null) plugin.soundManager.playHistoryCleared(player);
+                });
+            });
             case "reload" -> {
                 if (!player.hasPermission("mcai.admin")) { player.sendMessage(plugin.languageManager.get("no-permission")); return true; }
                 if (performReload(sender)) player.sendMessage(plugin.languageManager.get("reload-success"));
@@ -99,7 +101,10 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
                 int amount; try { amount = Integer.parseInt(args[2]); } catch (NumberFormatException e) { sender.sendMessage(plugin.languageManager.get("buy-invalid-number")); return true; }
                 economyManager.takePoints(sender, target, amount);
             }
-            case "clear" -> { plugin.clearPlayerHistory(McAI.CONSOLE_UUID); sender.sendMessage(plugin.languageManager.get("console-clear")); }
+            case "clear" -> plugin.clearConsoleHistory().whenComplete((ref, error) -> {
+                if (plugin.isEnabled()) plugin.schedulerAdapter.runTask(sender, () -> sender.sendMessage(
+                        plugin.languageManager.get(error == null ? "console-clear" : "api-error")));
+            });
             case "reload" -> { if (performReload(sender)) sender.sendMessage(plugin.languageManager.get("reload-success")); else sender.sendMessage(plugin.languageManager.get("reload-fail")); }
             case "buy" -> sender.sendMessage(plugin.languageManager.get("console-buy-disabled"));
             default -> sender.sendMessage(plugin.languageManager.get("console-usage"));
@@ -122,8 +127,12 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
             }
             if (!(sender instanceof ConsoleCommandSender) && !sender.hasPermission("mcai.admin")) { sender.sendMessage(plugin.languageManager.get("no-permission")); return; }
             if (args.length == 2 && args[1].equalsIgnoreCase("clear")) {
-                plugin.publicAiManager.clearHistory();
-                sender.sendMessage(plugin.languageManager.get("public-ai-cleared"));
+                plugin.publicAiManager.clearHistory().whenComplete((ref, error) -> {
+                    if (plugin.isEnabled()) plugin.schedulerAdapter.runTask(sender, () -> {
+                        if (sender instanceof Player viewer && (!viewer.isOnline() || !viewer.hasPermission("mcai.admin"))) return;
+                        sender.sendMessage(plugin.languageManager.get(error == null ? "public-ai-cleared" : "gui-session-load-failed"));
+                    });
+                });
             } else if (args.length == 3 && args[1].equalsIgnoreCase("setname")) {
                 try {
                     plugin.publicAiManager.setTrigger(args[2]);

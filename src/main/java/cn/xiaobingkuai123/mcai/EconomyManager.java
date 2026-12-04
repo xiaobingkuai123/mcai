@@ -18,6 +18,7 @@ import java.util.concurrent.RejectedExecutionException;
 
 public class EconomyManager {
     private static final int DEFAULT_HISTORY_ROUNDS = 5;
+    private static final int DEFAULT_MAX_SESSIONS = 10;
     private final McAI plugin;
     final Map<UUID, DailyUsageRecord> dailyUsageRecords = new ConcurrentHashMap<>();
     private final ExecutorService persistenceExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -116,13 +117,15 @@ public class EconomyManager {
         final int maxPoints;
         final int maxQuestionLength;
         final int maxHistory;
+        final int maxSessions;
         GroupConfig(String name, String permission, int maxPoints, int maxQuestionLength,
-                    int maxHistory) {
+                    int maxHistory, int maxSessions) {
             this.name = name;
             this.permission = permission;
             this.maxPoints = maxPoints;
             this.maxQuestionLength = maxQuestionLength;
             this.maxHistory = maxHistory;
+            this.maxSessions = maxSessions;
         }
     }
 
@@ -224,11 +227,12 @@ public class EconomyManager {
                 section.getString("permission", ""),
                 section.getInt("max-points", 10),
                 section.getInt("max-question-length", 200),
-                Math.max(0, section.getInt("max-history", DEFAULT_HISTORY_ROUNDS)));
+                Math.max(0, section.getInt("max-context-rounds", section.getRoot().getInt("ai.sessions.context.max-rounds", DEFAULT_HISTORY_ROUNDS))),
+                Math.max(1, section.getInt("max-sessions", section.getRoot().getInt("permissions.groups.default.max-sessions", DEFAULT_MAX_SESSIONS))));
     }
 
     private GroupConfig defaultGroup() {
-        return new GroupConfig("default", "", 10, 200, DEFAULT_HISTORY_ROUNDS);
+        return new GroupConfig("default", "", 10, 200, Math.max(0, plugin.getConfig().getInt("ai.sessions.context.max-rounds", DEFAULT_HISTORY_ROUNDS)), DEFAULT_MAX_SESSIONS);
     }
 
     public int getConversationRoundLimit(Player player) {

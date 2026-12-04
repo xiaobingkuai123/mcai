@@ -18,16 +18,21 @@ public class GUIListener implements Listener {
         Inventory top = event.getView().getTopInventory();
         InventoryHolder holder = top.getHolder();
         if (!(holder instanceof MainMenuHolder || holder instanceof ModeMenuHolder
-                || holder instanceof ClearConfirmHolder || holder instanceof RoundLimitHolder)) return;
+                || holder instanceof ClearConfirmHolder || holder instanceof RoundLimitHolder || holder instanceof SessionMenus.Holder)) return;
 
         event.setCancelled(true);
         if (event.getRawSlot() < 0 || event.getRawSlot() >= top.getSize()) return;
         ItemStack item = event.getCurrentItem();
         if (item == null || item.getType() == Material.AIR) return;
 
+        int slot = event.getRawSlot();
         Material type = item.getType();
         plugin.schedulerAdapter.runTask(player, () -> {
             if (!player.isOnline() || player.getOpenInventory().getTopInventory() != top) return;
+            if (holder instanceof SessionMenus.Holder session) {
+                session.click(slot);
+                return;
+            }
             if (holder instanceof ClearConfirmHolder confirm) {
                 boolean allowed = confirm.action == ClearConfirmHolder.Action.CLEAR_PERSONAL_HISTORY
                         ? player.hasPermission("mcai.use") || player.hasPermission("mcai.admin") : player.hasPermission("mcai.admin");
@@ -39,7 +44,7 @@ public class GUIListener implements Listener {
                 if (menu.view == MainMenuHolder.View.HISTORY_CLEAR) {
                     if (type == Material.PAPER) openConfirmation(plugin, player, ClearConfirmHolder.Action.CLEAR_PERSONAL_HISTORY, 0);
                     else if (type == Material.BARRIER && player.hasPermission("mcai.admin")) openConfirmation(plugin, player, ClearConfirmHolder.Action.CLEAR_PUBLIC_HISTORY, 0);
-                } else if (type == Material.BARRIER || player.hasPermission("mcai.use")) handleMainMenuClick(type, player);
+                } else if (type == Material.BARRIER || type == Material.COMPASS || player.hasPermission("mcai.use")) handleMainMenuClick(type, player);
             } else if (player.hasPermission("mcai.use")) {
                 if (holder instanceof ModeMenuHolder) handleModeMenuClick(type, player);
                 else handleRoundLimitClick(type, player);
@@ -52,7 +57,7 @@ public class GUIListener implements Listener {
         Inventory top = event.getView().getTopInventory();
         InventoryHolder holder = top.getHolder();
         if (!(holder instanceof MainMenuHolder || holder instanceof ModeMenuHolder
-                || holder instanceof ClearConfirmHolder || holder instanceof RoundLimitHolder)) return;
+                || holder instanceof ClearConfirmHolder || holder instanceof RoundLimitHolder || holder instanceof SessionMenus.Holder)) return;
         java.util.Set<Integer> rawSlots = event.getRawSlots();
         for (Integer slot : rawSlots) {
             if (slot < top.getSize()) {
@@ -81,13 +86,15 @@ public class GUIListener implements Listener {
             } else {
                 plugin.economyManager.startPurchaseInput(player);
             }
-        } else if (type == Material.BARRIER) {
-            plugin.soundManager.playButtonClick(player);
-            Inventory inv = Bukkit.createInventory(new MainMenuHolder(MainMenuHolder.View.HISTORY_CLEAR), 9,
-                    plugin.languageManager.get("public-ai-clear-select"));
-            inv.setItem(3, button(plugin, Material.PAPER, "public-ai-clear-personal"));
-            if (player.hasPermission("mcai.admin")) inv.setItem(5, button(plugin, Material.BARRIER, "public-ai-clear-public"));
-            player.openInventory(inv);
+        } else {
+            var menu = new SessionMenus(plugin, player, ConversationOwner.player(player.getUniqueId()));
+            switch (type) {
+                case BOOK -> menu.list(0);
+                case WRITABLE_BOOK -> menu.create();
+                case BARRIER -> menu.confirmClear();
+                case COMPASS -> new SessionMenus(plugin, player, ConversationOwner.publicAi()).server();
+                default -> { }
+            }
         }
     }
 
@@ -111,7 +118,7 @@ public class GUIListener implements Listener {
     }
 
     private void handleRoundLimitClick(Material type, Player player) {
-        if (type == Material.GREEN_WOOL) { plugin.clearPlayerHistory(player.getUniqueId()); player.closeInventory(); player.sendMessage(plugin.languageManager.get("round-limit-started")); }
+        if (type == Material.GREEN_WOOL) new SessionMenus(plugin, player, ConversationOwner.player(player.getUniqueId())).create();
         else if (type == Material.RED_WOOL) player.closeInventory();
     }
 
