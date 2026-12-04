@@ -1,5 +1,13 @@
 package cn.xiaobingkuai123.mcai;
 
+import cn.xiaobingkuai123.mcai.adapter.*;
+import com.google.gson.*;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.net.http.*;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -29,5 +37,178 @@ class ConversationTitleServiceTest {
     @Test void normalizesWhitespaceAndCountsUnicodeCodePoints() {
         assertEquals("😀".repeat(28), ConversationTitleService.normalize("😀".repeat(40), 100));
         assertEquals("hello world", ConversationTitleService.normalize("`hello\nworld`", 28));
+    }
+
+    record Wire(String method, String path, com.sun.net.httpserver.Headers headers, JsonObject body) {}
+    record Example(String provider, ApiAdapter adapter, String model, String path, String messages,
+                   String tokenKey, String auth, String json) {}
+
+    @Test void titleHttpAcrossProtocols() throws Exception {
+        String title = "😀".repeat(38);
+        var examples = List.of(
+            new Example("openai", new OpenAIAdapter(5), "o4-mini", "/v1/chat/completions", "messages",
+                    "max_completion_tokens", "Authorization", chat(title, false)),
+            new Example("openai", new OpenAIResponsesAdapter(5), "gpt-5-mini", "/v1/responses", "input",
+                    "max_output_tokens", "Authorization", "{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"" + title + "\"}]}]}"),
+            new Example("anthropic", new AnthropicAdapter(5), "claude-sonnet-4", "/v1/messages", "messages",
+                    "max_tokens", "x-api-key", "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"" + title + "\"}]}"),
+            new Example("gemini", new GeminiAdapter(5), "gemini-2.5-flash", "/v1beta/models/gemini-2.5-flash:generateContent", "contents",
+                    "maxOutputTokens", "x-goog-api-key", "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"" + title + "\"}]}}]}"));
+        try (var sessions = new ConversationRepository(data.toFile()); var http = HttpClient.newHttpClient();
+             var titles = new ConversationTitleService(sessions, () -> http, Logger.getAnonymousLogger())) {
+            var owner = ConversationOwner.console();
+            for (var ex : examples) {
+                var captured = new CompletableFuture<Wire>();
+                var server = serve(200, "application/json", ex.json(), captured);
+                try {
+                    long id = sessions.createConversation(owner).join().id();
+                    var claim = titles.claim(owner, id, "Question", 12).join();
+                    titles.generate(claim, ex.provider(), ex.adapter(), url(server), "test-key", ex.model(),
+                            "Question", "Answer", null, 12, 100);
+                    var req = captured.get(5, TimeUnit.SECONDS);
+                    checkWire(req, ex.path(), ex.auth());
+                    var payload = req.body();
+                    var prompt = payload.getAsJsonArray(ex.messages()).get(0).getAsJsonObject();
+                    assertEquals("user", prompt.get("role").getAsString());
+                    assertTrue(prompt.toString().contains("Question"));
+                    assertTrue(prompt.toString().contains("Answer"));
+                    boolean gemini = ex.provider().equals("gemini");
+                    var params = gemini ? payload.getAsJsonObject("generationConfig") : payload;
+                    assertEquals(64, params.get(ex.tokenKey()).getAsInt());
+                    if (!gemini) {
+                        assertEquals(ex.model(), payload.get("model").getAsString());
+                        assertFalse(payload.get("stream").getAsBoolean());
+                    }
+                    assertEquals(ex.provider().equals("anthropic"), payload.has("system"));
+                    assertFalse(payload.has("temperature"));
+                    if (ex.provider().equals("anthropic")) {
+                        assertEquals("disabled", payload.getAsJsonObject("thinking").get("type").getAsString());
+                    } else assertFalse(payload.has("thinking"));
+                    if (gemini) assertEquals(.2, params.get("temperature").getAsDouble());
+                    for (String key : List.of("title", "reasoning", "reasoning_effort", "cachedContent", "stream_options")) {
+                        assertFalse(payload.has(key), key);
+                    }
+                    assertEquals(title.substring(0, 24), finished(sessions, owner, id, "READY").title());
+                } finally { server.stop(0); }
+            }
+        }
+    }
+
+    @Test void deepSeekNativeTitleThroughStreamingAndJson() throws Exception {
+        for (boolean streaming : List.of(false, true)) {
+            String json = chat("😀 Adventure", true);
+            String sse = "event: chunk\ndata: " + json.replace("\"message\"", "\"delta\"") + "\n\n"
+                    + "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9}}\n\ndata: [DONE]\n\n";
+            var captured = new CompletableFuture<Wire>();
+            var server = serve(200, streaming ? "text/event-stream" : "application/json", streaming ? sse : json, captured);
+            try (var http = HttpClient.newHttpClient();
+                 var sessions = new ConversationRepository(data.toFile());
+                 var titles = new ConversationTitleService(sessions, () -> fail("DeepSeek must reuse its native title"), Logger.getAnonymousLogger())) {
+                var adapter = new DeepSeekAdapter(5);
+                var options = new ApiRequestOptions(.3, 1, 128, 5, 0, streaming, true, 0, "high", null, false, "none", true);
+                var request = adapter.buildRequest(url(server), "test-key", "deepseek-v4-pro",
+                        List.of(new ApiAdapter.Message("user", "Question")), options);
+                var response = streaming ? AiStreamClient.send(http, adapter, request, ignored -> {})
+                        : adapter.parseResponse(http.send(request, HttpResponse.BodyHandlers.ofString()).body());
+                var req = captured.get(5, TimeUnit.SECONDS);
+                checkWire(req, "/chat/completions", "Authorization");
+                assertEquals("deepseek-v4-pro", req.body().get("model").getAsString());
+                assertTrue(req.body().getAsJsonObject("title").get("enabled").getAsBoolean());
+                assertEquals("enabled", req.body().getAsJsonObject("thinking").get("type").getAsString());
+                assertEquals("high", req.body().get("reasoning_effort").getAsString());
+                assertEquals(128, req.body().get("max_tokens").getAsInt());
+                assertFalse(req.body().has("temperature"));
+                assertEquals(streaming, req.body().has("stream_options"));
+                assertEquals(streaming, req.body().get("stream").getAsBoolean());
+                assertEquals("Answer", response.content());
+                var owner = ConversationOwner.console();
+                long id = sessions.createConversation(owner).join().id();
+                var claim = titles.claim(owner, id, "Question", 5).join();
+                titles.generate(claim, "deepseek", adapter, url(server), "test-key", "deepseek-v4-pro",
+                        "Question", response.content(), response.generatedTitle(), 5, 20);
+                assertEquals("😀 Adv", finished(sessions, owner, id, "READY").title());
+                var metadata = JsonParser.parseString(response.providerMetadataJson()).getAsJsonObject();
+                assertEquals("deepseek", metadata.get("provider").getAsString());
+                assertTrue(metadata.has("replay_payload"));
+                if (streaming) {
+                    var events = metadata.getAsJsonArray("raw_events");
+                    assertEquals(3, events.size());
+                    assertEquals("chunk", events.get(0).getAsJsonObject().get("event").getAsString());
+                    assertEquals(9, events.get(1).getAsJsonObject().getAsJsonObject("data").getAsJsonObject("usage").get("prompt_tokens").getAsInt());
+                    assertEquals("[DONE]", events.get(2).getAsString());
+                } else assertEquals(JsonParser.parseString(json), metadata.get("raw_response"));
+                var messages = List.of(new ConversationHistory.Message("user", "Question", 1),
+                        new ConversationHistory.Message(new ApiAdapter.Message("assistant", "Answer", "text", null,
+                                "deepseek", adapter.protocolId(), response.providerMetadataJson()), 2));
+                sessions.appendRound(owner, id, messages, "deepseek", "deepseek-v4-pro").join();
+                assertEquals(messages, sessions.loadMessages(owner, id).join());
+            } finally { server.stop(0); }
+        }
+    }
+
+    @Test void titleFailuresKeepSavedRoundAndFallback() throws Exception {
+        try (var sessions = new ConversationRepository(data.toFile()); var http = HttpClient.newHttpClient();
+             var titles = new ConversationTitleService(sessions, () -> http, Logger.getAnonymousLogger())) {
+            var owner = ConversationOwner.console();
+            for (String body : List.of("", "{", chat("   ", false), "HTTP error")) {
+                var server = serve(body.equals("HTTP error") ? 503 : 200, "application/json", body, new CompletableFuture<>());
+                try {
+                    long id = sessions.createConversation(owner).join().id();
+                    var round = List.of(new ConversationHistory.Message("user", "Original question", 1),
+                            new ConversationHistory.Message("assistant", "Original answer", 2));
+                    sessions.appendRound(owner, id, round, "openai", "gpt-4o-mini").join();
+                    var claim = titles.claim(owner, id, "Original question", 28).join();
+                    titles.generate(claim, "openai", new OpenAIAdapter(5), url(server), "test-key", "gpt-4o-mini",
+                            "Original question", "Original answer", null, 28, 20);
+                    assertEquals("Original question", finished(sessions, owner, id, "FALLBACK").title());
+                    assertEquals(round, sessions.loadMessages(owner, id).join());
+                } finally { server.stop(0); }
+            }
+        }
+    }
+
+    private static String chat(String title, boolean nativeTitle) {
+        return "{\"id\":\"response-1\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\""
+                + (nativeTitle ? "Answer\",\"title\":\"" : "") + title + "\"}}]}";
+    }
+
+    private static void checkWire(Wire request, String path, String auth) {
+        assertEquals("POST", request.method());
+        assertEquals(path, request.path());
+        assertEquals("application/json", request.headers().getFirst("Content-Type"));
+        assertEquals(auth.equals("Authorization") ? "Bearer test-key" : "test-key", request.headers().getFirst(auth));
+        assertEquals(auth.equals("x-api-key") ? "2023-06-01" : null, request.headers().getFirst("anthropic-version"));
+    }
+
+    private static HttpServer serve(int status, String mime, String body, CompletableFuture<Wire> captured) throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                var request = JsonParser.parseString(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
+                captured.complete(new Wire(exchange.getRequestMethod(), exchange.getRequestURI().getPath(), exchange.getRequestHeaders(), request));
+                var bytes = body.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", mime);
+                exchange.sendResponseHeaders(status, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        return server;
+    }
+
+    private static String url(HttpServer server) {
+        return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    private static ConversationRef finished(ConversationRepository db, ConversationOwner owner, long id, String status) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        ConversationRef ref;
+        do {
+            ref = db.getConversation(owner, id).join();
+            if (!ref.titleStatus().equals("GENERATING")) break;
+            Thread.sleep(20);
+        } while (System.nanoTime() < deadline);
+        assertEquals(status, ref.titleStatus());
+        return ref;
     }
 }

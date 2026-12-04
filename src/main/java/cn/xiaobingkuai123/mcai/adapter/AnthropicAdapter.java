@@ -1,5 +1,7 @@
 package cn.xiaobingkuai123.mcai.adapter;
 
+import cn.xiaobingkuai123.mcai.ProviderResponseMetadata;
+
 import cn.xiaobingkuai123.mcai.ProviderMetadataFilter;
 import com.google.gson.*;
 import java.net.URI;
@@ -48,8 +50,8 @@ public class AnthropicAdapter implements ApiAdapter {
             }
             // Unsigned legacy reasoning cannot be replayed as an Anthropic thinking block.
             if ("thinking".equals(m.blockType()) && (m.signature() == null || m.signature().isBlank())) continue;
-            JsonElement raw = JsonParser.parseString(m.providerMetadataJson());
-            if ("assistant".equals(role) && raw.isJsonArray() && !raw.getAsJsonArray().isEmpty()) {
+            JsonElement raw = ProviderResponseMetadata.replay(m);
+            if ("assistant".equals(role) && ProviderResponseMetadata.hasObjectItems(raw)) {
                 blocks.addAll(raw.getAsJsonArray());
             } else {
                 blocks.add(contentBlock(m));
@@ -148,6 +150,6 @@ public class AnthropicAdapter implements ApiAdapter {
                 String value = block.get("text").getAsString(); content.append(value); saved.add(new Message("assistant", value));
             } else if ("redacted_thinking".equals(type)) saved.add(new Message("assistant", block.get("data").getAsString(), type));
         }
-        return new AdapterResponse(content.toString(), reasoning.isEmpty() ? null : reasoning.toString(), CacheUsageParser.parse(root), signature, saved, CompletionReasons.anthropic(reason), reason, TokenUsageParser.parse(root), null, blocks.toString());
+        return new AdapterResponse(content.toString(), reasoning.isEmpty() ? null : reasoning.toString(), CacheUsageParser.parse(root), signature, saved, CompletionReasons.anthropic(reason), reason, TokenUsageParser.parse(root), null, ProviderResponseMetadata.encode("anthropic", protocolId(), root, null, blocks));
     }
 }

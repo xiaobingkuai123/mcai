@@ -18,8 +18,13 @@ class ConversationRepositoryTest {
     private final ConversationOwner player = ConversationOwner.player(UUID.randomUUID());
     private final ConversationOwner other = ConversationOwner.player(UUID.randomUUID());
 
+    private ConversationRepository repository(int globalLimit, java.util.function.ToIntFunction<UUID> limits) {
+        return new ConversationRepository(folder.resolve("sessions.db").toFile(), 5000, globalLimit,
+                id -> java.util.concurrent.CompletableFuture.completedFuture(limits.applyAsInt(id)));
+    }
+
     @Test void independentNumbersAndOwnerIsolation() {
-        try (var db = new ConversationRepository(folder.toFile())) {
+        try (var db = repository(100, uuid -> 2)) {
             var first = db.getActiveConversation(player).join();
             var second = db.createConversation(player).join();
             assertEquals(1, first.historyNo());
@@ -41,7 +46,7 @@ class ConversationRepositoryTest {
     }
 
     @Test void deletesCascadeAndNeverReuseNumbers() throws Exception {
-        try (var db = new ConversationRepository(folder.toFile())) {
+        try (var db = repository(100, uuid -> 2)) {
             var first = db.createConversation(player).join();
             var second = db.createConversation(player).join();
             var foreign = db.createConversation(other).join();
@@ -65,7 +70,7 @@ class ConversationRepositoryTest {
     @Test void failedRoundRollsBackAndCloseDrainsPendingWrites() {
         long id;
         var messages = round("{\"signature\":\"opaque\\nvalue\"}");
-        try (var db = new ConversationRepository(folder.toFile())) {
+        try (var db = repository(100, uuid -> 2)) {
             id = db.getActiveConversation(player).join().id();
             assertThrows(CompletionException.class, () -> db.appendRound(player, id, round("{"), "anthropic", "model").join());
             assertEquals(List.of(), db.loadMessages(player, id).join());
@@ -73,7 +78,7 @@ class ConversationRepositoryTest {
             db.appendRound(player, id, messages, "anthropic", "model");
             db.setLocked(player, true);
         }
-        try (var db = new ConversationRepository(folder.toFile())) {
+        try (var db = repository(100, uuid -> 2)) {
             assertEquals(id, db.getActiveConversation(player).join().id());
             assertTrue(db.isLocked(player).join());
             assertEquals(messages, db.loadMessages(player, id).join());
@@ -82,7 +87,7 @@ class ConversationRepositoryTest {
     }
 
     @Test void concurrentCreationHonorsLimitAndTitleIsClaimedOnce() {
-        try (var db = new ConversationRepository(folder.resolve("sessions.db").toFile(), 5000, 6)) {
+        try (var db = repository(6, id -> 6)) {
             var attempts = IntStream.range(0, 20).parallel().mapToObj(i -> db.createConversation(player)).toList();
             var numbers = attempts.stream().map(attempt -> {
                 try { return attempt.join().historyNo(); }
@@ -103,7 +108,7 @@ class ConversationRepositoryTest {
     }
 
     @Test void staleRequestsCannotAppendToSwitchedOrReactivatedSessions() {
-        try (var db = new ConversationRepository(folder.toFile())) {
+        try (var db = repository(100, uuid -> 2)) {
             var first = db.getActiveConversation(player).join();
             var second = db.createConversation(player).join();
             assertThrows(CompletionException.class,
@@ -117,25 +122,38 @@ class ConversationRepositoryTest {
     }
 
     @Test void playerLimitsApplyPerOwnerAndPreserveSessionsAfterDowngrade() {
-        try (var db = new ConversationRepository(folder.toFile())) {
-            var attempts = IntStream.range(0, 8).parallel().mapToObj(i ->
-                    db.createConversation(player, 2).handle((session, error) -> {
-                        if (error == null) return session.historyNo();
-                        var limit = assertInstanceOf(ConversationRepository.SessionLimitException.class, error.getCause());
-                        assertEquals(2, limit.limit());
-                        return 0;
-                    })).toList();
-            assertEquals(List.of(1, 2), attempts.stream().map(attempt -> attempt.join()).filter(n -> n > 0).sorted().toList());
-            assertEquals(1, db.createConversation(other, 1).join().historyNo());
-            assertEquals(1, db.createConversation(ConversationOwner.publicAi()).join().historyNo());
+        var playerLimit = new java.util.concurrent.atomic.AtomicInteger(2);
+        try (var db = repository(3, id -> id.toString().equals(player.key()) ? playerLimit.get() : 0)) {
+            assertEquals(1, db.loadActiveSession(player).join().ref().historyNo());
+            assertEquals(2, db.createConversation(player).join().historyNo());
+            assertLimit(2, () -> db.createConversation(player).join());
+            assertEquals(1, db.getActiveConversation(other).join().historyNo());
+            assertLimit(1, () -> db.createConversation(other).join());
+            for (var owner : List.of(ConversationOwner.publicAi(), ConversationOwner.console())) {
+                assertEquals(1, db.createConversation(owner).join().historyNo());
+                assertEquals(2, db.createConversation(owner).join().historyNo());
+                assertEquals(3, db.createConversation(owner).join().historyNo());
+                assertLimit(3, () -> db.createConversation(owner).join());
+            }
             var active = db.getActiveConversation(player).join();
-            var blocked = assertThrows(CompletionException.class, () -> db.createConversation(player, 1).join());
-            assertEquals(1, assertInstanceOf(ConversationRepository.SessionLimitException.class, blocked.getCause()).limit());
+            playerLimit.set(1);
+            assertLimit(1, () -> db.createConversation(player).join());
             assertEquals(2, db.countConversations(player).join());
             assertEquals(active, db.getActiveConversation(player).join());
-            db.deleteConversation(player, active.id()).join();
-            assertEquals(3, db.createConversation(player, 2).join().historyNo());
+            var remaining = db.deleteConversation(player, active.id()).join();
+            assertEquals(3, db.deleteConversation(player, remaining.id()).join().historyNo());
+            assertLimit(1, () -> db.createConversation(player).join());
+            assertEquals(4, db.deleteAllConversations(player).join().historyNo());
+            assertLimit(1, () -> db.createConversation(player).join());
+            assertEquals(1, db.countConversations(other).join());
+            playerLimit.set(2);
+            assertEquals(5, db.createConversation(player).join().historyNo());
         }
+    }
+
+    private static void assertLimit(int expected, Runnable operation) {
+        var error = assertThrows(CompletionException.class, operation::run);
+        assertEquals(expected, assertInstanceOf(ConversationRepository.SessionLimitException.class, error.getCause()).limit());
     }
 
     private static List<ConversationHistory.Message> round(String metadata) {

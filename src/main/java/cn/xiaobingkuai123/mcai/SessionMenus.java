@@ -225,14 +225,7 @@ final class SessionMenus {
                 plugin.invalidatePlayerRequests(playerId);
                 var output = plugin.activeStreamOutputs.remove(playerId);
                 if (output != null) output.closeNow();
-                CompletableFuture<?> change;
-                if (id == null && !clear) {
-                    int limit = plugin.economyManager.getGroupConfig(player).maxSessions;
-                    change = db.createConversation(owner, limit);
-                } else {
-                    change = changeInDatabase(db, id, delete, clear);
-                }
-                operation = change.thenCompose(ignored -> db.loadActiveSession(owner));
+                operation = changeInDatabase(db, id, delete, clear).thenCompose(ignored -> db.loadActiveSession(owner));
             }
         }
         result(operation, value -> {

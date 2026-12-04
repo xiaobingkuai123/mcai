@@ -109,7 +109,8 @@ public class McAI extends JavaPlugin {
         }
         sessions = new ConversationRepository(databaseFile.toFile(),
                 getConfig().getInt("ai.sessions.database.busy-timeout-ms", 5000),
-                getConfig().getInt("ai.sessions.context.max-sessions-per-owner", 100));
+                Math.max(1, getConfig().getInt("ai.sessions.context.max-sessions-per-owner", 100)),
+                id -> economyManager.resolveSessionLimit(id));
         sessions.ready().exceptionally(error -> {
             getLogger().log(java.util.logging.Level.SEVERE, "Unable to initialize session storage", error);
             schedulerAdapter.runTask(getServer().getConsoleSender(), () -> getServer().getPluginManager().disablePlugin(this));

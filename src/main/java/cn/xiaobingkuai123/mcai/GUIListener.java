@@ -44,7 +44,12 @@ public class GUIListener implements Listener {
                 if (menu.view == MainMenuHolder.View.HISTORY_CLEAR) {
                     if (type == Material.PAPER) openConfirmation(plugin, player, ClearConfirmHolder.Action.CLEAR_PERSONAL_HISTORY, 0);
                     else if (type == Material.BARRIER && player.hasPermission("mcai.admin")) openConfirmation(plugin, player, ClearConfirmHolder.Action.CLEAR_PUBLIC_HISTORY, 0);
-                } else if (type == Material.BARRIER || type == Material.COMPASS || player.hasPermission("mcai.use")) handleMainMenuClick(type, player);
+                } else {
+                    boolean canUse = player.hasPermission("mcai.use");
+                    var action = MainSessionAction.click(slot, type, canUse, player.hasPermission("mcai.admin"));
+                    if (action != null) handleSessionAction(action, player);
+                    else if (canUse) handleMainMenuClick(type, player);
+                }
             } else if (player.hasPermission("mcai.use")) {
                 if (holder instanceof ModeMenuHolder) handleModeMenuClick(type, player);
                 else handleRoundLimitClick(type, player);
@@ -86,15 +91,16 @@ public class GUIListener implements Listener {
             } else {
                 plugin.economyManager.startPurchaseInput(player);
             }
-        } else {
-            var menu = new SessionMenus(plugin, player, ConversationOwner.player(player.getUniqueId()));
-            switch (type) {
-                case BOOK -> menu.list(0);
-                case WRITABLE_BOOK -> menu.create();
-                case BARRIER -> menu.confirmClear();
-                case COMPASS -> new SessionMenus(plugin, player, ConversationOwner.publicAi()).server();
-                default -> { }
-            }
+        }
+    }
+
+    private void handleSessionAction(MainSessionAction action, Player player) {
+        var menu = new SessionMenus(plugin, player, ConversationOwner.player(player.getUniqueId()));
+        switch (action) {
+            case LIST -> menu.list(0);
+            case CREATE -> menu.create();
+            case CLEAR -> menu.confirmClear();
+            case SERVER -> new SessionMenus(plugin, player, ConversationOwner.publicAi()).server();
         }
     }
 

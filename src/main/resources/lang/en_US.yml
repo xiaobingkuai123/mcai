@@ -198,3 +198,7 @@ gui-session-rounds: "Rounds: {value}"
 gui-session-model: "Last model: {value}"
 gui-session-user: "User"
 gui-session-assistant: "AI"
+
+gui-sessions-btn-lore: "Browse, resume, or delete your sessions."
+gui-new-session-btn-lore: "Start a new, empty session."
+gui-session-server-management-lore: "Manage Public AI and console sessions."

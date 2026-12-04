@@ -11,10 +11,11 @@ public class JavaMainMenu {
     private final Player viewer;
     public JavaMainMenu(McAI plugin, Player viewer) { this.plugin = plugin; this.viewer = viewer; }
 
-    private ItemStack sessionButton(Material material, String key) {
-        ItemStack item = new ItemStack(material);
+    private ItemStack sessionButton(MainSessionAction action) {
+        ItemStack item = new ItemStack(action.material);
         ItemMeta meta = item.getItemMeta();
-        meta.setDisplayName(plugin.languageManager.get(key));
+        meta.setDisplayName(plugin.languageManager.get(action.label));
+        meta.setLore(List.of(plugin.languageManager.get(action.lore())));
         item.setItemMeta(meta);
         return item;
     }
@@ -42,13 +43,9 @@ public class JavaMainMenu {
         proMeta.setLore(List.of(lang.get("gui-pro-lore")));
         proButton.setItemMeta(proMeta);
         inventory.setItem(12, proButton);
-
-        ItemStack clearButton = new ItemStack(Material.BARRIER);
-        ItemMeta clearMeta = clearButton.getItemMeta();
-        clearMeta.setDisplayName(lang.get("gui-clear-btn"));
-        clearMeta.setLore(List.of(lang.get("gui-clear-lore")));
-        clearButton.setItemMeta(clearMeta);
-        inventory.setItem(22, clearButton);
+        for (var action : MainSessionAction.visible(viewer.hasPermission("mcai.use"), viewer.hasPermission("mcai.admin"))) {
+            inventory.setItem(action.slot, sessionButton(action));
+        }
 
         ItemStack buyButton = new ItemStack(Material.GOLD_INGOT);
         ItemMeta buyMeta = buyButton.getItemMeta();

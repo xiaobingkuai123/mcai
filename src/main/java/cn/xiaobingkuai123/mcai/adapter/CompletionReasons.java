@@ -1,5 +1,7 @@
 package cn.xiaobingkuai123.mcai.adapter;
 
+import cn.xiaobingkuai123.mcai.ProviderResponseMetadata;
+
 import cn.xiaobingkuai123.mcai.AiStreamClient.ProtocolException;
 import com.google.gson.*;
 import static cn.xiaobingkuai123.mcai.adapter.ApiAdapter.CompletionStatus.*;
@@ -69,7 +71,8 @@ public final class CompletionReasons {
         String reasoning=optionalString(message,"reasoning_content");
         return new ApiAdapter.AdapterResponse(content, reasoning.isEmpty() ? null : reasoning,
                 CacheUsageParser.parse(root), null, java.util.List.of(), status, reason,
-                TokenUsageParser.parse(root), deepSeek ? optionalString(message, "title") : null, message.toString());
+                TokenUsageParser.parse(root), deepSeek ? optionalString(message, "title") : null, ProviderResponseMetadata.encode(
+                        deepSeek ? "deepseek" : "openai", "chat-completions", root, null, message));
         } catch (RuntimeException e) { throw new ProtocolException("Invalid Chat response fields", e); }
     }
 }

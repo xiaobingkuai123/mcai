@@ -217,7 +217,7 @@ public class EconomyManager {
             ConfigurationSection section = groupsSection.getConfigurationSection(groupName);
             if (section == null) continue;
             String permission = section.getString("permission", "mcai.group." + groupName);
-            if (player.hasPermission(permission)) fallback = groupConfig(groupName, section);
+            if (!permission.isBlank() && player.hasPermission(permission)) fallback = groupConfig(groupName, section);
         }
         return fallback;
     }
@@ -233,6 +233,24 @@ public class EconomyManager {
 
     private GroupConfig defaultGroup() {
         return new GroupConfig("default", "", 10, 200, Math.max(0, plugin.getConfig().getInt("ai.sessions.context.max-rounds", DEFAULT_HISTORY_ROUNDS)), DEFAULT_MAX_SESSIONS);
+    }
+
+    java.util.concurrent.CompletableFuture<Integer> resolveSessionLimit(UUID id) {
+        Player player = plugin.getServer().getPlayer(id);
+        if (player == null) return java.util.concurrent.CompletableFuture.completedFuture(1);
+        var limit = new java.util.concurrent.CompletableFuture<Integer>();
+        Runnable resolve = () -> {
+            try {
+                limit.complete(getGroupConfig(player).maxSessions);
+            } catch (RuntimeException error) {
+                limit.completeExceptionally(error);
+            }
+        };
+        boolean onPlayerThread = plugin.schedulerAdapter instanceof FoliaScheduler
+                ? org.bukkit.Bukkit.isOwnedByCurrentRegion(player) : org.bukkit.Bukkit.isPrimaryThread();
+        if (onPlayerThread) resolve.run();
+        else plugin.schedulerAdapter.runTask(player, resolve, () -> limit.complete(1));
+        return limit;
     }
 
     public int getConversationRoundLimit(Player player) {

@@ -1,5 +1,7 @@
 package cn.xiaobingkuai123.mcai.adapter;
 
+import cn.xiaobingkuai123.mcai.ProviderResponseMetadata;
+
 import cn.xiaobingkuai123.mcai.ProviderMetadataFilter;
 import com.google.gson.*;
 import java.net.URI;
@@ -45,9 +47,9 @@ public class GeminiAdapter implements ApiAdapter {
                 previous = new JsonObject(); previous.addProperty("role", role);
                 previous.add("parts", new JsonArray()); contents.add(previous);
             }
-            JsonElement raw = JsonParser.parseString(message.providerMetadataJson());
+            JsonElement raw = ProviderResponseMetadata.replay(message);
             JsonArray requestParts = previous.getAsJsonArray("parts");
-            if ("model".equals(role) && raw.isJsonArray() && !raw.getAsJsonArray().isEmpty()) {
+            if ("model".equals(role) && ProviderResponseMetadata.hasObjectItems(raw)) {
                 requestParts.addAll(raw.getAsJsonArray());
             } else {
                 requestParts.add(part);
@@ -123,7 +125,8 @@ public class GeminiAdapter implements ApiAdapter {
             if(root.has("promptFeedback")) {
                 JsonObject feedback=CompletionReasons.requiredObject(root,"promptFeedback");
                 String reason=CompletionReasons.requiredString(feedback,"blockReason");
-                return new AdapterResponse(CompletionReasons.optionalString(feedback,"blockReasonMessage"),null,CacheUsageParser.parse(root),null,List.of(),CompletionStatus.BLOCKED,reason,TokenUsageParser.parse(root));
+                return new AdapterResponse(CompletionReasons.optionalString(feedback,"blockReasonMessage"),null,CacheUsageParser.parse(root),null,List.of(),CompletionStatus.BLOCKED,reason,TokenUsageParser.parse(root),null,
+                        ProviderResponseMetadata.encode("gemini", protocolId(), root, null, null));
             }
             throw new cn.xiaobingkuai123.mcai.AiStreamClient.ProtocolException("Gemini candidates missing without prompt feedback");
         }
@@ -137,6 +140,6 @@ public class GeminiAdapter implements ApiAdapter {
             Message part = messagePart(element.getAsJsonObject()); blocks.add(part);
             ("gemini_thought".equals(part.blockType()) ? thoughts : answer).append(part.content());
         }
-        return new AdapterResponse(answer.toString(), thoughts.isEmpty() ? null : thoughts.toString(), CacheUsageParser.parse(root), null, blocks, CompletionReasons.gemini(reason), reason, TokenUsageParser.parse(root), null, parts == null ? "[]" : parts.toString());
+        return new AdapterResponse(answer.toString(), thoughts.isEmpty() ? null : thoughts.toString(), CacheUsageParser.parse(root), null, blocks, CompletionReasons.gemini(reason), reason, TokenUsageParser.parse(root), null, ProviderResponseMetadata.encode("gemini", protocolId(), root, null, parts));
     }
 }

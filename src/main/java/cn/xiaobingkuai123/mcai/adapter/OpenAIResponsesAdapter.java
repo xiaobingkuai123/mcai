@@ -1,4 +1,6 @@
 package cn.xiaobingkuai123.mcai.adapter;
+
+import cn.xiaobingkuai123.mcai.ProviderResponseMetadata;
 import cn.xiaobingkuai123.mcai.ProviderMetadataFilter;
 import com.google.gson.*;
 import java.net.URI;
@@ -32,8 +34,8 @@ public class OpenAIResponsesAdapter implements ApiAdapter {
         for (Message original : messages) {
             Message message = ProviderMetadataFilter.filter(original, "openai", protocolId());
             if ("assistant".equals(message.role())) {
-                JsonElement metadata = JsonParser.parseString(message.providerMetadataJson());
-                if (metadata.isJsonArray() && !metadata.getAsJsonArray().isEmpty()) {
+                JsonElement metadata = ProviderResponseMetadata.replay(message);
+                if (ProviderResponseMetadata.hasObjectItems(metadata)) {
                     a.addAll(metadata.getAsJsonArray());
                     continue;
                 }
@@ -75,6 +77,6 @@ public class OpenAIResponsesAdapter implements ApiAdapter {
             }
         }
         if(refused && completion == CompletionStatus.COMPLETED) completion=CompletionStatus.REFUSED;
-        return new AdapterResponse(content.toString(),reasoning.isEmpty()?null:reasoning.toString(),CacheUsageParser.parse(root),null,List.of(),completion,reason,TokenUsageParser.parse(root),null,output.toString());
+        return new AdapterResponse(content.toString(),reasoning.isEmpty()?null:reasoning.toString(),CacheUsageParser.parse(root),null,List.of(),completion,reason,TokenUsageParser.parse(root),null,ProviderResponseMetadata.encode("openai", protocolId(), root, null, output));
     }
 }

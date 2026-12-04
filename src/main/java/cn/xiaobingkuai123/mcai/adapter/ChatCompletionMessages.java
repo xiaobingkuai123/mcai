@@ -1,10 +1,11 @@
 package cn.xiaobingkuai123.mcai.adapter;
 
+import cn.xiaobingkuai123.mcai.ProviderResponseMetadata;
+
 import cn.xiaobingkuai123.mcai.ProviderMetadataFilter;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import java.util.List;
 
@@ -19,7 +20,7 @@ final class ChatCompletionMessages {
             payload.addProperty("role", message.role());
             payload.addProperty("content", message.content());
             if ("assistant".equals(message.role())) {
-                JsonElement metadata = JsonParser.parseString(message.providerMetadataJson());
+                JsonElement metadata = ProviderResponseMetadata.replay(message);
                 if (metadata.isJsonObject()) {
                     JsonObject raw = metadata.getAsJsonObject();
                     copy(raw, payload, "content");

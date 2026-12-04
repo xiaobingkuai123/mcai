@@ -198,3 +198,7 @@ gui-session-rounds: "对话轮数：{value}"
 gui-session-model: "最近模型：{value}"
 gui-session-user: "用户"
 gui-session-assistant: "AI"
+
+gui-sessions-btn-lore: "浏览、继续或删除你的会话。"
+gui-new-session-btn-lore: "创建并切换到一个空白会话。"
+gui-session-server-management-lore: "管理公共 AI 和控制台会话。"

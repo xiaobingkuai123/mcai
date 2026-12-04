@@ -74,17 +74,24 @@ public final class ConversationRepository implements AutoCloseable {
     private final String url;
     private final int busyTimeout;
     private final int sessionLimit;
+    private final java.util.function.Function<UUID, CompletableFuture<Integer>> playerSessionLimit;
 
     public ConversationRepository(File dataFolder) {
         this(new File(dataFolder, "sessions.db"), 5000, 100);
     }
 
     public ConversationRepository(File databaseFile, int busyTimeout, int sessionLimit) {
+        this(databaseFile, busyTimeout, sessionLimit, id -> CompletableFuture.completedFuture(1));
+    }
+
+    ConversationRepository(File databaseFile, int busyTimeout, int sessionLimit,
+                           java.util.function.Function<UUID, CompletableFuture<Integer>> playerSessionLimit) {
         if (busyTimeout < 0 || sessionLimit < 1) throw new IllegalArgumentException("Invalid database settings");
         File absoluteFile = databaseFile.getAbsoluteFile();
         this.url = "jdbc:sqlite:" + absoluteFile;
         this.busyTimeout = busyTimeout;
         this.sessionLimit = sessionLimit;
+        this.playerSessionLimit = Objects.requireNonNull(playerSessionLimit);
         ready = CompletableFuture.runAsync(() -> {
             try {
                 Files.createDirectories(absoluteFile.toPath().getParent());
@@ -213,9 +220,15 @@ public final class ConversationRepository implements AutoCloseable {
                 rs -> rs.getInt(1), owner.type().name(), owner.key());
     }
 
-    private ConversationRef create(Connection db, ConversationOwner owner) throws SQLException {
-        return create(db, owner, sessionLimit);
+    private <T> CompletableFuture<T> writeWithLimit(ConversationOwner owner, LimitedWrite<T> operation) {
+        CompletableFuture<Integer> limit = owner.type() == ConversationOwner.Type.PLAYER
+                ? playerSessionLimit.apply(UUID.fromString(owner.key()))
+                : CompletableFuture.completedFuture(sessionLimit);
+        return limit.thenCompose(value -> write(db -> operation.run(db, value == null ? 1 : Math.max(1, value))));
     }
+
+    @FunctionalInterface
+    private interface LimitedWrite<T> { T run(Connection db, int limit) throws SQLException; }
 
     private ConversationRef create(Connection db, ConversationOwner owner, int limit) throws SQLException {
         if (count(db, owner) >= limit) throw new SessionLimitException(limit);
@@ -236,27 +249,22 @@ public final class ConversationRepository implements AutoCloseable {
     }
 
     public CompletableFuture<ConversationRef> createConversation(ConversationOwner owner) {
-        return createConversation(owner, sessionLimit);
-    }
-
-    CompletableFuture<ConversationRef> createConversation(ConversationOwner owner, int limit) {
-        if (limit < 1) return CompletableFuture.failedFuture(new IllegalArgumentException("Session limit must be positive"));
-        return write(db -> create(db, owner, limit));
+        return writeWithLimit(owner, (db, limit) -> create(db, owner, limit));
     }
 
     public CompletableFuture<ConversationRef> getActiveConversation(ConversationOwner owner) {
-        return write(db -> {
+        return writeWithLimit(owner, (db, limit) -> {
             ConversationRef current = active(db, owner);
-            return current == null ? create(db, owner) : current;
+            return current == null ? create(db, owner, limit) : current;
         });
     }
 
     record Session(ConversationRef ref, List<ConversationHistory.Message> messages) {}
 
     CompletableFuture<Session> loadActiveSession(ConversationOwner owner) {
-        return write(db -> {
+        return writeWithLimit(owner, (db, limit) -> {
             ConversationRef current = active(db, owner);
-            if (current == null) current = create(db, owner);
+            if (current == null) current = create(db, owner, limit);
             return new Session(current, messages(db, current.id()));
         });
     }
@@ -372,23 +380,23 @@ public final class ConversationRepository implements AutoCloseable {
     }
 
     public CompletableFuture<ConversationRef> deleteConversation(ConversationOwner owner, long id) {
-        return write(db -> {
+        return writeWithLimit(owner, (db, limit) -> {
             require(db, owner, id);
             update(db, "DELETE FROM conversations WHERE id=?", id);
             ConversationRef current = active(db, owner);
             if (current != null) return current;
             ConversationRef latest = one(db, SELECT + " ORDER BY c.updated_at DESC, c.id DESC LIMIT 1",
                     rs -> ref(owner, rs), owner.type().name(), owner.key());
-            if (latest == null) return create(db, owner);
+            if (latest == null) return create(db, owner, limit);
             activate(db, owner, latest.id());
             return latest;
         });
     }
 
     public CompletableFuture<ConversationRef> deleteAllConversations(ConversationOwner owner) {
-        return write(db -> {
+        return writeWithLimit(owner, (db, limit) -> {
             update(db, "DELETE FROM conversations WHERE owner_type=? AND owner_key=?", owner.type().name(), owner.key());
-            return create(db, owner);
+            return create(db, owner, limit);
         });
     }
 

@@ -11,7 +11,7 @@
 # --------------------------------
 
 # Message language: zh_CN or en_US are bundled; cache logs are always bilingual.
-language: "zh_CN"
+language: "en_US"
 
 # AI connections and conversations
 ai:
@@ -115,10 +115,10 @@ ai:
     prompt:
       # Private system prompt. A suggested word limit is not a token limit.
       system: >
-        你是 Minecraft 服务器中的私人 AI 助手。
-        请直接回答玩家问题，回答清晰、准确、简洁。
-        在能够完整解决问题的前提下，尽量控制在 50 字以内。
-        如果问题确实需要较长说明，再适当增加长度。
+        You are a private AI assistant on a Minecraft server.
+        Answer players' questions directly, clearly, accurately, and concisely.
+        Aim for 50 words or fewer when that is enough to answer the question fully.
+        Give a longer explanation when the question calls for it.
 
     # normal: standard; normal-thinking: standard thinking; advanced: pro; advanced-thinking: pro thinking.
     # provider references ai.adapters; model must be supported by that connection.
@@ -210,10 +210,10 @@ ai:
     prompt:
       # Public system prompt; answers may be shown to multiple players.
       system: >
-        你是 Minecraft 服务器的公共 AI 助手。
-        你的回答会展示给服务器中的多个玩家。
-        请避免泄露玩家私人信息，回答清晰、简洁并遵守服务器规则。
-        在能够完整解决问题的前提下，尽量控制在 80 字以内。
+        You are the public AI assistant on a Minecraft server.
+        Your replies may be shown to multiple players.
+        Protect players' private information, answer clearly and concisely, and follow the server rules.
+        Aim for 80 words or fewer when that is enough to answer the question fully.
     context:
       # Context turn limit for public AI. Stored messages are unaffected.
       max-rounds: 20

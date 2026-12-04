@@ -17,10 +17,12 @@ public class OpenAIAdapter implements ApiAdapter {
     @Override public HttpRequest buildRequest(String baseUrl, String key, String model, List<Message> messages, ApiRequestOptions o) {
         JsonArray a = ChatCompletionMessages.build(messages, "openai", protocolId(), o.thinkingEnabled());
         JsonObject b = new JsonObject(); b.addProperty("model", model); b.add("messages", a);
-        // OpenAI reasoning models reject max_tokens; use the reasoning-specific field.
-        b.addProperty(o.thinkingEnabled() ? "max_completion_tokens" : "max_tokens", o.maxTokens());
+        String family = model.toLowerCase(java.util.Locale.ROOT);
+        boolean reasoningModel = family.matches("o[1-9](?:-.*)?") || family.startsWith("gpt-5");
+        boolean reasoning = reasoningModel || o.thinkingEnabled();
+        b.addProperty(reasoning ? "max_completion_tokens" : "max_tokens", o.maxTokens());
         b.addProperty("stream", o.streaming());
-        if (o.thinkingEnabled()) b.addProperty("reasoning_effort", o.reasoningEffort()); else { b.addProperty("temperature", o.temperature()); b.addProperty("top_p", o.topP()); }
+        if (o.thinkingEnabled()) b.addProperty("reasoning_effort", o.reasoningEffort()); else if (!reasoningModel) { b.addProperty("temperature", o.temperature()); b.addProperty("top_p", o.topP()); }
         if (o.streaming()) { JsonObject usage = new JsonObject(); usage.addProperty("include_usage", true); b.add("stream_options", usage); }
         return HttpRequest.newBuilder().uri(URI.create(ApiUrls.v1(baseUrl, "/chat/completions"))).header("Content-Type", "application/json").header("Authorization", "Bearer " + key).timeout(Duration.ofSeconds(o.timeoutSeconds())).POST(HttpRequest.BodyPublishers.ofString(b.toString())).build();
     }

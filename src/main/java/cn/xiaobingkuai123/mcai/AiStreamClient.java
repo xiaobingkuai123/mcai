@@ -212,6 +212,7 @@ public final class AiStreamClient {
         if ("[DONE]".equals(trimmed)) {
             if (!(adapter instanceof OpenAIAdapter || adapter instanceof DeepSeekAdapter) || !accumulator.generationCompleted)
                 throw new ProtocolException("Generation terminal state missing before [DONE]");
+            accumulator.rawEvents.add(trimmed);
             accumulator.streamTerminated = true;
             return;
         }
@@ -227,7 +228,11 @@ public final class AiStreamClient {
         }
         if (!parsed.isJsonObject()) throw new ProtocolException("Expected a stream JSON object");
         JsonObject root = parsed.getAsJsonObject();
-        accumulator.rawEvents.add(root.deepCopy());
+        // Preserve the SSE event name separately from the provider's JSON object.
+        JsonObject event = new JsonObject();
+        if (eventName != null && !eventName.isEmpty()) event.addProperty("event", eventName);
+        event.add("data", root.deepCopy());
+        accumulator.rawEvents.add(event);
         if (adapter instanceof OpenAIResponsesAdapter && root.has("sequence_number")
                 && !accumulator.responseEvents.add(root.get("sequence_number").getAsLong())) return;
         String type = string(root, "type");
@@ -524,15 +529,22 @@ public final class AiStreamClient {
         private String generatedTitle;
 
         private String metadata() {
-            if (adapter instanceof OpenAIResponsesAdapter) return responseOutput.toString();
-            if (adapter instanceof GeminiAdapter) return geminiMetadata.toString();
+            String provider = adapter instanceof DeepSeekAdapter ? "deepseek"
+                    : adapter instanceof GeminiAdapter ? "gemini"
+                    : adapter instanceof AnthropicAdapter ? "anthropic" : "openai";
+            return ProviderResponseMetadata.encode(provider, adapter.protocolId(), null, rawEvents, replay());
+        }
+
+        private JsonElement replay() {
+            if (adapter instanceof OpenAIResponsesAdapter) return responseOutput;
+            if (adapter instanceof GeminiAdapter) return geminiMetadata;
             if (adapter instanceof AnthropicAdapter) {
                 JsonArray blocks = new JsonArray();
                 anthropic.values().forEach(block -> blocks.add(block.metadata()));
-                return blocks.toString();
+                return blocks;
             }
             if (!chatMessage.has("role")) chatMessage.addProperty("role", "assistant");
-            return chatMessage.toString();
+            return chatMessage;
         }
 
         private final StringBuilder reasoning = new StringBuilder();
