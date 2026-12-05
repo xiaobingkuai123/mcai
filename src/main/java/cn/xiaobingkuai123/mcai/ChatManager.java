@@ -22,6 +22,10 @@ public class ChatManager {
         this.economyManager = economyManager;
     }
 
+    boolean personalEnabled() {
+        return plugin.getConfig().getBoolean("ai.personal.enabled", true);
+    }
+
     public void askPlayer(Player player, String question, String mode) {
         plugin.schedulerAdapter.runTask(player, () -> {
             if (player.isOnline()) askPlayerOnEntity(player, question, mode);
@@ -29,6 +33,11 @@ public class ChatManager {
     }
 
     private void askPlayerOnEntity(Player player, String question, String mode) {
+        if (!personalEnabled()) {
+            player.sendMessage(plugin.languageManager.get(player, "personal-ai-disabled"));
+            return;
+        }
+        if (!economyManager.performPreChecks(player, question, mode)) return;
         UUID playerId = player.getUniqueId();
         final String playerName = player.getName();
         final Object requestToken = new Object();
@@ -64,6 +73,8 @@ public class ChatManager {
             return;
         }
 
+        plugin.soundManager.playThinkingStart(player);
+        player.sendMessage(plugin.languageManager.get(player, "thinking"));
         final PlayerStreamOutput output = streaming ? new PlayerStreamOutput(plugin, player) : null;
         if (output != null) {
             plugin.activeStreamOutputs.put(playerId, output);
@@ -95,8 +106,10 @@ public class ChatManager {
                         && Objects.equals(plugin.activeSessionIds.get(playerId), sessionId);
                 McAI.PersonalMode configured = personalMode(mode);
                 var titleSettings = ConversationTitleService.Settings.read(plugin.getConfig());
+                boolean nativeTitleRequested = ConversationTitleService.requestsNativeTitle(
+                        titleSettings, session.ref(), configured.adapter());
                 ApiAdapter.AdapterResponse response = callPersonalApi(memory, configured, question, mode,
-                        output == null ? null : output::accept, active);
+                        output == null ? null : output::accept, active, nativeTitleRequested);
 
                 if (output != null && output.isClosed()) throw new CancellationException("Player stream closed");
                 requireAccepted(response);
@@ -133,7 +146,7 @@ public class ChatManager {
                     plugin.conversationMemories.put(playerId, memory);
                 }
                 title = claimTitle(owner, session.ref(), question, titleSettings);
-                generateTitle(title, titleSettings, configured, question, answer);
+                generateTitle(title, titleSettings, configured, question, answer, nativeTitleRequested, response.generatedTitle());
                 titleScheduled = true;
                 String displayAnswer = answer;
                 if (plugin.historyMode == ConversationHistory.Mode.ACCUMULATE) {
@@ -315,6 +328,10 @@ public class ChatManager {
     }
 
     public void askConsole(String question, boolean isPro, boolean isThinking) {
+        if (!personalEnabled()) {
+            plugin.getLogger().warning(ChatColor.stripColor(plugin.languageManager.get("personal-ai-disabled")));
+            return;
+        }
         String mode = (isPro ? "pro" : "normal") + (isThinking ? "_think" : "");
         Object token = new Object();
         if (!consoleRequest.compareAndSet(null, token)) {
@@ -338,7 +355,9 @@ public class ChatManager {
                     }
                     if (!active.getAsBoolean()) return;
                     var titleSettings = ConversationTitleService.Settings.read(plugin.getConfig());
-                        var response = callPersonalApi(memory, configured, question, mode, null, active);
+                    boolean nativeTitleRequested = ConversationTitleService.requestsNativeTitle(
+                            titleSettings, session.ref(), configured.adapter());
+                    var response = callPersonalApi(memory, configured, question, mode, null, active, nativeTitleRequested);
                     requireAccepted(response);
                     String answer = visibleContent(response);
                     if (answer == null || answer.isBlank()) throw new IOException("AI returned an empty answer");
@@ -348,7 +367,7 @@ public class ChatManager {
                     plugin.sessions.appendRound(owner, session.ref().id(), round,
                             configured.provider(), configured.model(), active).join();
                     title = claimTitle(owner, session.ref(), question, titleSettings);
-                    generateTitle(title, titleSettings, configured, question, answer);
+                    generateTitle(title, titleSettings, configured, question, answer, nativeTitleRequested, response.generatedTitle());
                     titleScheduled = true;
                     if (active.getAsBoolean()) {
                         plugin.getLogger().info("[" + plugin.languageManager.get("log-console-answer-prefix") + "] "
@@ -400,20 +419,21 @@ public class ChatManager {
 
     private ConversationTitleService.Claim claimTitle(ConversationOwner owner, ConversationRef ref, String question,
             ConversationTitleService.Settings settings) {
-        if (!"NOT_STARTED".equals(ref.titleStatus()) || !settings.enabled()) return null;
+        if (!ConversationTitleService.canGenerate(settings, ref)) return null;
         return plugin.titles.claim(owner, ref.id(), question, settings.maxLength()).join();
     }
 
     private void generateTitle(ConversationTitleService.Claim claim, ConversationTitleService.Settings settings,
-            McAI.PersonalMode mode, String question, String answer) {
+            McAI.PersonalMode mode, String question, String answer, boolean nativeTitleRequested, String nativeTitle) {
         if (claim == null) return;
         plugin.titles.generate(claim, settings, new ConversationTitleService.Target(
-                mode.provider(), mode.adapter(), mode.baseUrl(), mode.apiKey(), mode.model()), question, answer);
+                mode.provider(), mode.adapter(), mode.baseUrl(), mode.apiKey(), mode.model()),
+                question, answer, nativeTitleRequested, nativeTitle);
     }
 
     private ApiAdapter.AdapterResponse callPersonalApi(ConversationHistory memory, McAI.PersonalMode configured,
             String question, String mode, Consumer<AiStreamClient.Delta> streamListener,
-            java.util.function.BooleanSupplier active) throws Exception {
+            java.util.function.BooleanSupplier active, boolean titleEnabled) throws Exception {
         ApiRequestProfile profile = new ApiRequestProfile(configured.provider(), configured.adapter(),
                 configured.apiKey(), configured.baseUrl(), configured.model(), configured.maxTokens(),
                 plugin.getConfig().getString("ai.personal.prompt.system", ""), configured.thinking(),
@@ -434,7 +454,7 @@ public class ChatManager {
                     || "summary".equals(configured.display()) && delta.type() == AiStreamClient.EventType.ANTHROPIC_THINKING))
                 streamListener.accept(delta);
         };
-        return callApi(profile, memory, question, filtered, active);
+        return callApi(profile, memory, question, filtered, active, titleEnabled);
     }
 
     /** Immutable session-specific settings; transport/retry/sampling settings remain shared. */
@@ -443,12 +463,6 @@ public class ChatManager {
             int thinkingBudget, String reasoningEffort, double temperature, double topP,
             int timeoutSeconds, int maxRetries, boolean streamingEnabled,
             boolean geminiCacheEnabled, boolean includeThoughts, String display) {}
-
-    ApiAdapter.AdapterResponse callApi(ApiRequestProfile profile, ConversationHistory memory,
-            String question, Consumer<AiStreamClient.Delta> streamListener,
-            java.util.function.BooleanSupplier active) throws Exception {
-        return callApi(profile, memory, question, streamListener, active, false);
-    }
 
     ApiAdapter.AdapterResponse callApi(ApiRequestProfile profile, ConversationHistory memory,
             String question, Consumer<AiStreamClient.Delta> streamListener,

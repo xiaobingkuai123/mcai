@@ -278,7 +278,8 @@ public final class AiStreamClient {
         if (delta != null) {
             mergeChatDelta(accumulator.chatMessage, delta);
             if (accumulator.adapter instanceof DeepSeekAdapter && accumulator.chatMessage.has("title")) {
-                accumulator.generatedTitle = string(accumulator.chatMessage, "title");
+                String title = string(accumulator.chatMessage, "title");
+                accumulator.generatedTitle = title.isBlank() ? null : title;
             }
             String reasoning = string(delta, "reasoning_content");
             if (reasoning.isEmpty()) reasoning = string(delta, "reasoning");
@@ -298,6 +299,7 @@ public final class AiStreamClient {
             String key = entry.getKey();
             JsonElement value = entry.getValue();
             if (value.isJsonNull()) continue;
+            if ("title".equals(key) && (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())) continue;
             if (java.util.Set.of("tool_calls", "server_tool_calls").contains(key) && value.isJsonArray()) {
                 JsonArray calls = array(target, key);
                 if (calls == null) { calls = new JsonArray(); target.add(key, calls); }

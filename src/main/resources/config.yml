@@ -107,10 +107,11 @@ ai:
       # 写入遇到数据库锁时等待的毫秒数。
       busy-timeout-ms: 5000
     title:
-      # 首轮保存后生成标题。deepseek 使用 ai.adapters.deepseek 连接单独生成。
-      # same-model 使用当前对话的模型单独生成。none 保留本地化的「新对话」名称。
+      # same-model: 使用当前对话模型生成标题，DeepSeek 对话使用同一次请求的原生标题。
+      # deepseek: DeepSeek 对话使用原生标题，其他对话单独请求 ai.adapters.deepseek。
+      # none: 不自动生成标题。
       mode: "same-model"
-      # 仅用于 deepseek 模式。标题请求会把首轮问题和回答发送给配置的 DeepSeek 连接。
+      # 仅用于 deepseek 模式的独立标题请求。标题请求会把首轮问题和回答发送给配置的 DeepSeek 连接。
       deepseek-model: "deepseek-flash"
       # 标题最大 Unicode 码点数。
       max-length: 28
@@ -126,6 +127,7 @@ ai:
 
   # 私人对话可分别配置厂商、模型和思考模式。
   personal:
+    # 启用玩家与控制台的私人 AI 对话。
     enabled: true
     prompt:
       # 私人对话系统提示词。建议字数仅用于提示模型。
@@ -194,8 +196,8 @@ ai:
       update-ticks: 4
       # BossBar 预览长度（Unicode 码点），取值限制在 1 到 64。
       preview-code-points: 48
-      # 保留设置。当前私人思考内容累计到 96 个码点、遇到换行或经过 500 毫秒时刷新。
-      reasoning-buffer-code-points: 96
+      # auto 仅在模型输出换行时刷新思考聊天，正整数也可在累计达到指定 Unicode 码点数时刷新。流结束时输出剩余内容。
+      reasoning-buffer-code-points: "auto"
       # 最终输出后 BossBar 保留的服务器刻数。设为 0 时立即隐藏。
       bossbar-hold-ticks: 40
       # 非流式输出中，思考与最终回答之间的延迟（服务器刻）。
@@ -256,10 +258,10 @@ ai:
       enabled: true
       # BossBar 可显示给所有在线玩家（all）或仅提问者（asker）。最终回答始终广播。
       audience: "all"
-      # 保留设置。公共 AI 的增量内容当前用于更新 BossBar。
+      # 公共 BossBar 预览提前刷新的 Unicode 码点数阈值（正整数）。未达阈值的内容随定时刷新显示。
       buffer-code-points: 96
-      # 公共 BossBar 刷新间隔（毫秒），实际间隔最多为 200 毫秒。
-      flush-interval-ms: 500
+      # 公共 BossBar 定时刷新间隔（服务器 tick），至少 1 tick，无上限。
+      flush-interval-ticks: 4
 
 
 # 点数和购买。私人请求按所选模式计费，公共请求使用 ai.public.cost-points。

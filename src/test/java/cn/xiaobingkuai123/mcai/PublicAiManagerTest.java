@@ -8,6 +8,23 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PublicAiManagerTest {
+    @Test void publicRefreshUsesUncappedTicksAndRequiresPositiveBufferPoints() {
+        var config = new YamlConfiguration();
+        assertEquals(4, PublicAiManager.Settings.readFlushTicks(config));
+        config.set("streaming.flush-interval-ticks", 0);
+        assertEquals(1, PublicAiManager.Settings.readFlushTicks(config));
+        config.set("streaming.flush-interval-ticks", 40);
+        assertEquals(40, PublicAiManager.Settings.readFlushTicks(config));
+
+        String path = "streaming.buffer-code-points";
+        assertEquals(96, StreamFlushPolicy.positiveBufferPoints(config, path, 96));
+        config.set(path, 32);
+        assertEquals(32, StreamFlushPolicy.positiveBufferPoints(config, path, 96));
+        for (var invalid : List.of("auto", 0, -1, 1.5)) {
+            config.set(path, invalid);
+            assertThrows(IllegalArgumentException.class, () -> StreamFlushPolicy.positiveBufferPoints(config, path, 96));
+        }
+    }
     @Test void triggerMatchesOnlyAtStartAndAtWordBoundary() {
         assertEquals("你好", PublicAiManager.parseTrigger("AI", "@AI 你好"));
         assertEquals("hello", PublicAiManager.parseTrigger("AI", "@ai hello"));

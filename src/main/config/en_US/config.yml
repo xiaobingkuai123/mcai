@@ -107,10 +107,11 @@ ai:
       # Time in milliseconds to wait for a database lock.
       busy-timeout-ms: 5000
     title:
-      # Generate a title after saving the first turn. deepseek uses the ai.adapters.deepseek connection.
-      # same-model uses the current chat model. none keeps the localized New Conversation name.
+      # same-model uses the current chat model, with a native title in the same request for DeepSeek chats.
+      # deepseek uses native titles for DeepSeek chats and the ai.adapters.deepseek connection otherwise.
+      # none disables automatic titles.
       mode: "same-model"
-      # Only used in deepseek mode. The title request sends the first question and answer to that connection.
+      # Only used for separate title requests in deepseek mode. The title request sends the first question and answer to that connection.
       deepseek-model: "deepseek-flash"
       # Maximum title length in Unicode code points.
       max-length: 28
@@ -126,6 +127,7 @@ ai:
 
   # Private modes can use different providers, models, and thinking settings.
   personal:
+    # Enable private AI chat for players and the console.
     enabled: true
     prompt:
       # Private system prompt. A suggested word limit is not a token limit.
@@ -194,8 +196,8 @@ ai:
       update-ticks: 4
       # BossBar preview length in Unicode code points; clamped to 1-64.
       preview-code-points: 48
-      # Reserved setting. Private thinking currently flushes at 96 code points, a newline, or 500 ms.
-      reasoning-buffer-code-points: 96
+      # Thinking chat: auto flushes on model newlines. A positive integer also flushes at that many Unicode code points. Remaining text is sent when the stream finishes.
+      reasoning-buffer-code-points: "auto"
       # BossBar hold time after final output, in ticks; 0 hides it immediately.
       bossbar-hold-ticks: 40
       # Delay in ticks between thinking and the final answer for non-streaming output.
@@ -256,10 +258,10 @@ ai:
       enabled: true
       # BossBar viewers: all online players or asker only. Final public answers are still broadcast.
       audience: "all"
-      # Reserved setting. Public deltas currently update BossBars, not buffered chat batches.
+      # Unicode code point threshold for early public BossBar updates (positive integer). Shorter text is shown at the scheduled refresh.
       buffer-code-points: 96
-      # Public BossBar refresh setting in milliseconds; actual interval is at most 200 ms.
-      flush-interval-ms: 500
+      # Scheduled public BossBar refresh interval in server ticks, at least 1 with no cap.
+      flush-interval-ticks: 4
 
 
 # Points and purchases. Private requests use mode costs; public requests use ai.public.cost-points.

@@ -82,6 +82,10 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
                 int idx = 1; boolean think = false;
                 if (idx < args.length && args[idx].equalsIgnoreCase("think")) { think = true; idx++; }
                 if (idx >= args.length) { sender.sendMessage(plugin.languageManager.get(sender, "console-usage-chat")); return true; }
+                if (!chatManager.personalEnabled()) {
+                    sender.sendMessage(plugin.languageManager.get(sender, "personal-ai-disabled"));
+                    return true;
+                }
                 if (think) sender.sendMessage(plugin.languageManager.get(sender, "console-thinking"));
                 chatManager.askConsole(String.join(" ", Arrays.copyOfRange(args, idx, args.length)), false, think);
             }
@@ -90,6 +94,10 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
                 int idx = 2; boolean think = false;
                 if (idx < args.length && args[idx].equalsIgnoreCase("think")) { think = true; idx++; }
                 if (idx >= args.length) { sender.sendMessage(plugin.languageManager.get(sender, "console-message-required")); return true; }
+                if (!chatManager.personalEnabled()) {
+                    sender.sendMessage(plugin.languageManager.get(sender, "personal-ai-disabled"));
+                    return true;
+                }
                 if (think) sender.sendMessage(plugin.languageManager.get(sender, "console-thinking"));
                 chatManager.askConsole(String.join(" ", Arrays.copyOfRange(args, idx, args.length)), true, think);
             }
@@ -161,9 +169,6 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
             return;
         }
         plugin.selectedChatMode.put(player.getUniqueId(), mode);
-        if (!economyManager.performPreChecks(player, question, mode)) return;
-        plugin.soundManager.playThinkingStart(player);
-        player.sendMessage(plugin.languageManager.get(player, "thinking"));
         chatManager.askPlayer(player, question, mode);
     }
 

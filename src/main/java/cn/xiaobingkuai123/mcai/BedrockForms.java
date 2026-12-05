@@ -70,9 +70,6 @@ public class BedrockForms {
                     boolean thinking = response.asToggle(1);
                     String mode = isPro ? (thinking ? "pro_think" : "pro") : (thinking ? "normal_think" : "normal");
                     plugin.selectedChatMode.put(player.getUniqueId(), mode);
-                    if (!plugin.economyManager.performPreChecks(player, question, mode)) return;
-                    plugin.soundManager.playThinkingStart(player);
-                    player.sendMessage(plugin.languageManager.get(player, "thinking"));
                     plugin.chatManager.askPlayer(player, question, mode);
                 }))
                 .closedResultHandler(() -> plugin.schedulerAdapter.runTask(

@@ -45,7 +45,7 @@ public final class PublicAiManager {
 
     record Settings(boolean enabled, String trigger, int cost, String contextTemplate,
             ConversationHistory.Mode mode, int maxRounds,
-            String audience, int bufferPoints, long flushMillis, ChatManager.ApiRequestProfile profile, String display) {
+            String audience, int bufferPoints, long flushTicks, ChatManager.ApiRequestProfile profile, String display) {
         static Settings read(McAI plugin) {
             ConfigurationSection c = plugin.getConfig();
             ConfigurationSection publicAi = required(c, "ai.public");
@@ -77,10 +77,14 @@ public final class PublicAiManager {
                     Math.max(1, publicAi.getInt("context.max-rounds", 20)),
 
                     "asker".equalsIgnoreCase(publicAi.getString("streaming.audience", "all")) ? "asker" : "all",
-                    Math.max(1, publicAi.getInt("streaming.buffer-code-points", 96)),
-                    Math.max(1, publicAi.getLong("streaming.flush-interval-ms", 500)), profile,
+                    StreamFlushPolicy.positiveBufferPoints(publicAi, "streaming.buffer-code-points", 96),
+                    readFlushTicks(publicAi), profile,
                     display);
         }
+        static long readFlushTicks(ConfigurationSection publicAi) {
+            return Math.max(1, publicAi.getLong("streaming.flush-interval-ticks", 4));
+        }
+
         private static ConfigurationSection required(ConfigurationSection root, String path) {
             ConfigurationSection section = root.getConfigurationSection(path);
             if (section == null) throw new IllegalArgumentException("Missing configuration section: " + path);
@@ -281,19 +285,23 @@ public final class PublicAiManager {
                 try {
                     var profile = current.profile();
                     var titleSettings = ConversationTitleService.Settings.read(plugin.getConfig());
+                    var owner = ConversationOwner.publicAi();
+                    var ref = titleSettings.enabled() ? plugin.sessions.getConversation(owner, databaseId).join() : null;
+                    boolean nativeTitleRequested = ref != null && ConversationTitleService.requestsNativeTitle(
+                            titleSettings, ref, profile.adapter());
                     ApiAdapter.AdapterResponse response = plugin.chatManager.callApi(profile, memory, prompt,
-                            stream == null ? null : stream::accept, () -> active(token, session));
+                            stream == null ? null : stream::accept, () -> active(token, session), nativeTitleRequested);
                     ChatManager.requireAccepted(response);
                     if (response.completionStatus() == ApiAdapter.CompletionStatus.REFUSED && (response.content() == null || response.content().isBlank()))
                         response = new ApiAdapter.AdapterResponse(ChatManager.visibleContent(response), response.reasoning(), response.cacheUsage(), response.reasoningSignature(), response.contentBlocks(), response.completionStatus(), response.finishReason(), response.tokenUsage(), response.generatedTitle(), response.providerMetadataJson());
                     if (response.content() == null || response.content().isBlank()) throw new IOException("Empty public answer");
                     completeRequest(token, session, databaseId, current, prompt, response, stream, console);
-                    if (active(token, session) && titleSettings.enabled()) {
-                        title = plugin.titles.claim(ConversationOwner.publicAi(), databaseId, question, titleSettings.maxLength()).join();
+                    if (active(token, session) && ref != null && ConversationTitleService.canGenerate(titleSettings, ref)) {
+                        title = plugin.titles.claim(owner, databaseId, question, titleSettings.maxLength()).join();
                     }
                     if (title != null) plugin.titles.generate(title, titleSettings, new ConversationTitleService.Target(
                             profile.providerName(), profile.adapter(), profile.baseUrl(), profile.apiKey(), profile.model()),
-                            question, response.content());
+                            question, response.content(), nativeTitleRequested, response.generatedTitle());
                     success = true;
                 } catch (Exception error) {
                     if (stream != null) stream.abort();
@@ -567,39 +575,53 @@ public final class PublicAiManager {
         private final BiFunction<Player, String, String> labels;
         private final UUID only;
         private final java.util.Map<org.bukkit.entity.Player, net.kyori.adventure.bossbar.BossBar> bars = new ConcurrentHashMap<>();
-        private volatile String preview = "";
-        private volatile boolean answering;
+        private final StringBuilder pendingPreview = new StringBuilder();
+        private final int bufferPoints;
+        private boolean receivingAnswer;
+        private record Preview(String text, boolean answering) {}
+        private volatile Preview preview = new Preview("", false);
         private volatile boolean closed;
 
         PublicBossBars(SchedulerAdapter scheduler, java.util.function.BooleanSupplier valid,
-                BiFunction<Player, String, String> labels, UUID only) {
+                BiFunction<Player, String, String> labels, UUID only, int bufferPoints) {
             this.scheduler = scheduler; this.valid = valid; this.labels = labels; this.only = only;
+            this.bufferPoints = bufferPoints;
         }
         synchronized void accept(AiStreamClient.Delta delta) {
             if (closed || !valid.getAsBoolean()) return;
             if (delta.content() != null && !delta.content().isEmpty()) {
-                if (!answering) preview = "";
-                answering = true;
-                append(delta.content());
-            } else if (!answering && delta.reasoning() != null) append(delta.reasoning());
+                if (!receivingAnswer) pendingPreview.setLength(0);
+                receivingAnswer = true;
+                pendingPreview.append(delta.content());
+            } else if (!receivingAnswer && delta.reasoning() != null) pendingPreview.append(delta.reasoning());
         }
-        private void append(String text) {
-            String value = preview + org.bukkit.ChatColor.stripColor(text).replaceAll("[\\p{Cc}\\p{Cf}]", " ");
+        synchronized boolean readyEarly() {
+            return !closed && pendingPreview.codePointCount(0, pendingPreview.length()) >= bufferPoints;
+        }
+        private synchronized void publishPreview() {
+            if (pendingPreview.isEmpty()) return;
+            Preview previous = preview;
+            String value = (receivingAnswer == previous.answering() ? previous.text() : "")
+                    + org.bukkit.ChatColor.stripColor(pendingPreview.toString()).replaceAll("[\\p{Cc}\\p{Cf}]", " ");
             int count = value.codePointCount(0, value.length());
-            preview = count > 48 ? value.substring(value.offsetByCodePoints(0, count - 48)) : value;
+            preview = new Preview(count > 48 ? value.substring(value.offsetByCodePoints(0, count - 48)) : value,
+                    receivingAnswer);
+            pendingPreview.setLength(0);
         }
         // Called only by the global coordinator; all Player operations are dispatched individually.
         void refresh(List<org.bukkit.entity.Player> online) {
             if (closed || !valid.getAsBoolean()) return;
+            publishPreview();
             for (var player : online) {
                 try {
                     scheduler.runTask(player, () -> {
                         if (closed || !valid.getAsBoolean() || !player.isOnline()
                                 || (only != null && !only.equals(player.getUniqueId()))) return;
                         try {
-                            boolean answer = answering;
+                            Preview current = preview;
+                            boolean answer = current.answering();
                             String title = org.bukkit.ChatColor.stripColor(labels.apply(player, answer ? "stream-answer-title" : "stream-thinking-title"));
-                            var name = net.kyori.adventure.text.Component.text(title + (preview.isEmpty() ? "" : " · " + preview));
+                            var name = net.kyori.adventure.text.Component.text(title + (current.text().isEmpty() ? "" : " · " + current.text()));
                             var bar = bars.get(player);
                             var color = answer ? net.kyori.adventure.bossbar.BossBar.Color.BLUE : net.kyori.adventure.bossbar.BossBar.Color.PURPLE;
                             if (bar == null) {
@@ -633,29 +655,47 @@ public final class PublicAiManager {
         private final Settings current;
         private final PublicBossBars bars;
         private volatile boolean closed;
-        private ScheduledFuture<?> refreshTask;
+        private final boolean hasAudience;
+        private final java.util.concurrent.atomic.AtomicBoolean earlyRefreshScheduled = new java.util.concurrent.atomic.AtomicBoolean();
         PublicStream(Settings current, Object token, long session, UUID asker) {
             this.current = current; this.token = token; this.session = session;
-            bars = new PublicBossBars(plugin.schedulerAdapter, () -> !closed && active(token, session),
-                    plugin.languageManager::get, "asker".equals(current.audience()) ? asker : null);
+            boolean onlyAsker = "asker".equals(current.audience());
+            hasAudience = !onlyAsker || asker != null;
+            bars = new PublicBossBars(plugin.schedulerAdapter, this::canRefresh,
+                    plugin.languageManager::get, onlyAsker ? asker : null, current.bufferPoints());
             publicStreams.add(this);
-            refreshTask = decisionTimer.scheduleWithFixedDelay(() -> {
-                if (closed || stopped) return;
-                try {
-                    plugin.schedulerAdapter.runGlobalTask(() -> {
-                        if (!closed && active(token, session) && !("asker".equals(current.audience()) && asker == null))
-                            bars.refresh(new java.util.ArrayList<>(org.bukkit.Bukkit.getOnlinePlayers()));
-                    });
-                } catch (RuntimeException ignored) { abort(); }
-            }, 0, Math.min(200, current.flushMillis()), TimeUnit.MILLISECONDS);
+            if (hasAudience) scheduleRefresh(this::tick, 0);
+        }
+        private boolean canRefresh() {
+            return hasAudience && !closed && active(token, session);
+        }
+        private void scheduleRefresh(Runnable task, long delayTicks) {
+            try {
+                if (delayTicks == 0) plugin.schedulerAdapter.runGlobalTask(task);
+                else plugin.schedulerAdapter.runTaskLater(null, task, delayTicks);
+            } catch (RuntimeException ignored) { abort(); }
+        }
+        private void refresh() {
+            bars.refresh(List.copyOf(org.bukkit.Bukkit.getOnlinePlayers()));
+        }
+        private void tick() {
+            if (!canRefresh()) return;
+            refresh();
+            scheduleRefresh(this::tick, current.flushTicks());
         }
         void accept(AiStreamClient.Delta delta) {
-            if (!closed && active(token, session)) acceptPublicDelta(current.profile(), bars, delta);
+            if (!canRefresh()) return;
+            acceptPublicDelta(current.profile(), bars, delta);
+            if (bars.readyEarly() && earlyRefreshScheduled.compareAndSet(false, true)) {
+                scheduleRefresh(() -> {
+                    earlyRefreshScheduled.set(false);
+                    if (canRefresh() && bars.readyEarly()) refresh();
+                }, 0);
+            }
         }
         void finish() { abort(); }
         void abort() {
             closed = true;
-            if (refreshTask != null) refreshTask.cancel(false);
             bars.close();
             publicStreams.remove(this);
         }

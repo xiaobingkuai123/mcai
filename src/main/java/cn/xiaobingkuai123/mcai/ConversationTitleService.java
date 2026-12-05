@@ -48,6 +48,14 @@ final class ConversationTitleService implements AutoCloseable {
         Target target(Target current) { return mode == Mode.DEEPSEEK ? deepSeek : current; }
     }
 
+    static boolean canGenerate(Settings settings, ConversationRef ref) {
+        return settings.enabled() && "NOT_STARTED".equals(ref.titleStatus());
+    }
+
+    static boolean requestsNativeTitle(Settings settings, ConversationRef ref, ApiAdapter adapter) {
+        return adapter instanceof DeepSeekAdapter && canGenerate(settings, ref);
+    }
+
     record Target(String provider, ApiAdapter adapter, String baseUrl, String apiKey, String model) {}
 
     record Claim(ConversationOwner owner, long id, String fallback) {}
@@ -82,21 +90,16 @@ final class ConversationTitleService implements AutoCloseable {
         });
     }
 
-    void generate(Claim claim, Settings settings, Target current, String question, String answer) {
-        if (claim == null || !settings.enabled()) return;
-        Target target = settings.target(current);
-        generate(claim, target.provider(), target.adapter(), target.baseUrl(), target.apiKey(), target.model(),
-                question, answer, null, settings.maxLength(), settings.maxTokens());
-    }
-
-    synchronized void generate(Claim claim, String provider, ApiAdapter adapter, String baseUrl, String key,
-            String model, String question, String answer,
-            String nativeTitle, int maxLength, int maxTokens) {
-        if (claim == null || closed || !pending.containsKey(claim.id())) return;
-        if ("deepseek".equalsIgnoreCase(provider) && nativeTitle != null && !nativeTitle.isBlank()) {
-            finish(claim, normalize(nativeTitle, maxLength));
+    synchronized void generate(Claim claim, Settings settings, Target current, String question, String answer,
+            boolean nativeTitleRequested, String nativeTitle) {
+        if (!settings.enabled() || claim == null || closed || !claim.equals(pending.get(claim.id()))) return;
+        if (nativeTitleRequested) {
+            finish(claim, normalize(nativeTitle, settings.maxLength()));
             return;
         }
+        Target target = settings.target(current);
+        int maxLength = settings.maxLength();
+        int maxTokens = settings.maxTokens();
         worker.submit(() -> {
             String title = "";
             try {
@@ -119,13 +122,13 @@ final class ConversationTitleService implements AutoCloseable {
                 var options = new ApiRequestOptions(.2, 1, Math.clamp(maxTokens, 1, 64), 15,
                         0, false, false, 0, "low", null, false, "none");
                 var messages = List.of(new ApiAdapter.Message("user", prompt));
-                if ("anthropic".equalsIgnoreCase(provider)) {
+                if ("anthropic".equalsIgnoreCase(target.provider())) {
                     messages = List.of(new ApiAdapter.Message("system", "你是一个对话标题生成器，只输出标题。"), messages.getFirst());
                 }
-                var request = adapter.buildRequest(baseUrl, key, model, messages, options);
+                var request = target.adapter().buildRequest(target.baseUrl(), target.apiKey(), target.model(), messages, options);
                 var response = http.get().send(request, HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                    var parsed = adapter.parseResponse(response.body());
+                    var parsed = target.adapter().parseResponse(response.body());
                     if (parsed.completionStatus() == ApiAdapter.CompletionStatus.COMPLETED) title = normalize(parsed.content(), maxLength);
                 }
             } catch (InterruptedException e) {

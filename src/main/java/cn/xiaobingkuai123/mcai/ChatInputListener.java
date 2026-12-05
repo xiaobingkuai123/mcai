@@ -53,9 +53,6 @@ public class ChatInputListener implements Listener {
                 return;
             }
             String mode = plugin.selectedChatMode.getOrDefault(player.getUniqueId(), "normal");
-            if (!plugin.economyManager.performPreChecks(player, message, mode)) return;
-            plugin.soundManager.playThinkingStart(player);
-            player.sendMessage(plugin.languageManager.get(player, "thinking"));
             plugin.chatManager.askPlayer(player, message, mode);
         });
     }

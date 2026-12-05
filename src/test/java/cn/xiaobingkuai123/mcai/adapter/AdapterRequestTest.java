@@ -135,6 +135,32 @@ class AdapterRequestTest {
     }
 
 
+    @Test void nativeTitleOptionOnlyAppliesToDeepSeekRequests() throws Exception {
+        var off = new ApiRequestOptions(.7, 1, 128, 5, 0, false, false, 0, "low", null, false, "none");
+        var on = new ApiRequestOptions(.7, 1, 128, 5, 0, false, false, 0, "low", null, false, "none", true);
+        var messages = java.util.List.of(new ApiAdapter.Message("user", "Question"));
+        var deepSeek = new DeepSeekAdapter(5);
+        assertFalse(off.titleEnabled());
+        assertFalse(body(deepSeek.buildRequest("https://example.test", "key", "m", messages, off)).has("title"));
+        assertTrue(body(deepSeek.buildRequest("https://example.test", "key", "m", messages, on))
+                .getAsJsonObject("title").get("enabled").getAsBoolean());
+        for (var adapter : java.util.List.of(new OpenAIAdapter(5), new OpenAIResponsesAdapter(5), new GeminiAdapter(5), new AnthropicAdapter(5))) {
+            assertFalse(body(adapter.buildRequest("https://example.test", "key", "claude-sonnet-4", messages, on)).has("title"));
+        }
+    }
+
+    @Test void chatResponseReadsOnlyValidDeepSeekTitles() throws Exception {
+        String template = "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"Answer\"%s}}]}";
+        String titled = template.formatted(",\"title\":\"Topic\"");
+        assertEquals("Topic", CompletionReasons.chatResponse(titled, true).generatedTitle());
+        assertNull(CompletionReasons.chatResponse(titled, false).generatedTitle());
+        for (String title : java.util.List.of("", ",\"title\":null", ",\"title\":\"  \"", ",\"title\":{}")) {
+            var response = CompletionReasons.chatResponse(template.formatted(title), true);
+            assertNull(response.generatedTitle());
+            assertEquals("Answer", response.content());
+        }
+    }
+
     @Test void deepSeekUsesChatReasoningAndEffortWithoutAnySummaryParameter() throws Exception {
         var adapter = new DeepSeekAdapter(30);
         var request = adapter.buildRequest("https://api.deepseek.com", "key", "deepseek-flash", List.of(),

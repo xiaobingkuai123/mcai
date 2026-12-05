@@ -63,8 +63,9 @@ class ConversationTitleServiceTest {
                 try {
                     long id = sessions.createConversation(owner).join().id();
                     var claim = titles.claim(owner, id, "Question", 12).join();
-                    titles.generate(claim, ex.provider(), ex.adapter(), url(server), "test-key", ex.model(),
-                            "Question", "Answer", null, 12, 100);
+                    titles.generate(claim, new ConversationTitleService.Settings(ConversationTitleService.Mode.SAME_MODEL, 12, 100, null),
+                            new ConversationTitleService.Target(ex.provider(), ex.adapter(), url(server), "test-key", ex.model()),
+                            "Question", "Answer", false, null);
                     var req = captured.get(5, TimeUnit.SECONDS);
                     checkWire(req, ex.path(), ex.auth());
                     var payload = req.body();
@@ -97,8 +98,19 @@ class ConversationTitleServiceTest {
     @Test void deepSeekNativeTitleThroughStreamingAndJson() throws Exception {
         for (boolean streaming : List.of(false, true)) {
             String json = chat("😀 Adventure", true);
-            String sse = "event: chunk\ndata: " + json.replace("\"message\"", "\"delta\"") + "\n\n"
-                    + "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9}}\n\ndata: [DONE]\n\n";
+            String sse = """
+                    event: chunk
+                    data: {"choices":[{"delta":{"role":"assistant","title":"\ud83d\ude00 "}}]}
+
+                    data: {"choices":[{"delta":{"content":"Answer"}}]}
+
+                    data: {"choices":[{"delta":{"title":"Adventure"},"finish_reason":"stop"}]}
+
+                    data: {"choices":[],"usage":{"prompt_tokens":9}}
+
+                    data: [DONE]
+
+                    """;
             var captured = new CompletableFuture<Wire>();
             var server = serve(200, streaming ? "text/event-stream" : "application/json", streaming ? sse : json, captured);
             try (var http = HttpClient.newHttpClient();
@@ -108,12 +120,12 @@ class ConversationTitleServiceTest {
                 var options = new ApiRequestOptions(.3, 1, 128, 5, 0, streaming, true, 0, "high", null, false, "none", true);
                 var request = adapter.buildRequest(url(server), "test-key", "deepseek-v4-pro",
                         List.of(new ApiAdapter.Message("user", "Question")), options);
-                var response = streaming ? AiStreamClient.send(http, adapter, request, ignored -> {})
+                var visible = new java.util.ArrayList<AiStreamClient.Delta>();
+                var response = streaming ? AiStreamClient.send(http, adapter, request, visible::add)
                         : adapter.parseResponse(http.send(request, HttpResponse.BodyHandlers.ofString()).body());
                 var req = captured.get(5, TimeUnit.SECONDS);
                 checkWire(req, "/chat/completions", "Authorization");
                 assertEquals("deepseek-v4-pro", req.body().get("model").getAsString());
-                assertTrue(req.body().getAsJsonObject("title").get("enabled").getAsBoolean());
                 assertEquals("enabled", req.body().getAsJsonObject("thinking").get("type").getAsString());
                 assertEquals("high", req.body().get("reasoning_effort").getAsString());
                 assertEquals(128, req.body().get("max_tokens").getAsInt());
@@ -121,21 +133,27 @@ class ConversationTitleServiceTest {
                 assertEquals(streaming, req.body().has("stream_options"));
                 assertEquals(streaming, req.body().get("stream").getAsBoolean());
                 assertEquals("Answer", response.content());
+                assertEquals("😀 Adventure", response.generatedTitle());
+                if (streaming) {
+                    assertEquals(1, visible.size());
+                    assertEquals(AiStreamClient.EventType.FINAL_ANSWER, visible.getFirst().type());
+                }
                 var owner = ConversationOwner.console();
                 long id = sessions.createConversation(owner).join().id();
                 var claim = titles.claim(owner, id, "Question", 5).join();
-                titles.generate(claim, "deepseek", adapter, url(server), "test-key", "deepseek-v4-pro",
-                        "Question", response.content(), response.generatedTitle(), 5, 20);
+                titles.generate(claim, new ConversationTitleService.Settings(ConversationTitleService.Mode.SAME_MODEL, 5, 20, null),
+                        new ConversationTitleService.Target("deepseek", adapter, url(server), "test-key", "deepseek-v4-pro"),
+                        "Question", response.content(), true, response.generatedTitle());
                 assertEquals("😀 Adv", finished(sessions, owner, id, "READY").title());
                 var metadata = JsonParser.parseString(response.providerMetadataJson()).getAsJsonObject();
                 assertEquals("deepseek", metadata.get("provider").getAsString());
                 assertTrue(metadata.has("replay_payload"));
                 if (streaming) {
                     var events = metadata.getAsJsonArray("raw_events");
-                    assertEquals(3, events.size());
+                    assertEquals(5, events.size());
                     assertEquals("chunk", events.get(0).getAsJsonObject().get("event").getAsString());
-                    assertEquals(9, events.get(1).getAsJsonObject().getAsJsonObject("data").getAsJsonObject("usage").get("prompt_tokens").getAsInt());
-                    assertEquals("[DONE]", events.get(2).getAsString());
+                    assertEquals(9, events.get(3).getAsJsonObject().getAsJsonObject("data").getAsJsonObject("usage").get("prompt_tokens").getAsInt());
+                    assertEquals("[DONE]", events.get(4).getAsString());
                 } else assertEquals(JsonParser.parseString(json), metadata.get("raw_response"));
                 var messages = List.of(new ConversationHistory.Message("user", "Question", 1),
                         new ConversationHistory.Message(new ApiAdapter.Message("assistant", "Answer", "text", null,
@@ -158,8 +176,9 @@ class ConversationTitleServiceTest {
                             new ConversationHistory.Message("assistant", "Original answer", 2));
                     sessions.appendRound(owner, id, round, "openai", "gpt-4o-mini").join();
                     var claim = titles.claim(owner, id, "Original question", 28).join();
-                    titles.generate(claim, "openai", new OpenAIAdapter(5), url(server), "test-key", "gpt-4o-mini",
-                            "Original question", "Original answer", null, 28, 20);
+                    titles.generate(claim, new ConversationTitleService.Settings(ConversationTitleService.Mode.SAME_MODEL, 28, 20, null),
+                            new ConversationTitleService.Target("openai", new OpenAIAdapter(5), url(server), "test-key", "gpt-4o-mini"),
+                            "Original question", "Original answer", false, null);
                     assertEquals("Original question", finished(sessions, owner, id, "FALLBACK").title());
                     assertEquals(round, sessions.loadMessages(owner, id).join());
                 } finally { server.stop(0); }
@@ -182,7 +201,7 @@ class ConversationTitleServiceTest {
             var disabled = ConversationTitleService.Settings.read(config);
             assertFalse(disabled.enabled());
             var untouched = sessions.createConversation(owner).join();
-            titles.generate(null, disabled, current, "Question", "Answer");
+            titles.generate(null, disabled, current, "Question", "Answer", true, "Ignored");
             assertEquals("NOT_STARTED", sessions.getConversation(owner, untouched.id()).join().titleStatus());
             assertFalse(captured.isDone());
 
@@ -193,13 +212,58 @@ class ConversationTitleServiceTest {
             config.set("ai.sessions.title.deepseek-model", "title-model");
             var settings = ConversationTitleService.Settings.read(config);
             var claim = titles.claim(owner, untouched.id(), "Question", settings.maxLength()).join();
-            titles.generate(claim, settings, current, "Question", "Answer");
+            titles.generate(claim, settings, current, "Question", "Answer", false, null);
             var request = captured.get(5, TimeUnit.SECONDS);
             checkWire(request, "/chat/completions", "Authorization");
             assertEquals("title-model", request.body().get("model").getAsString());
             assertFalse(request.body().has("title"));
             assertEquals("Generated", finished(sessions, owner, untouched.id(), "READY").title());
         } finally { server.stop(0); }
+    }
+
+    @Test void nativeTitleFallbackAndManualTitleProtectionAcrossConversationOwners() throws Exception {
+        var adapter = new DeepSeekAdapter(5);
+        var target = new ConversationTitleService.Target("deepseek", adapter, "http://localhost", "test-key", "chat-model");
+        try (var sessions = new ConversationRepository(data.toFile());
+             var titles = new ConversationTitleService(sessions, () -> fail("Unexpected second request"), Logger.getAnonymousLogger())) {
+            for (var owner : List.of(ConversationOwner.console(), ConversationOwner.publicAi(),
+                    ConversationOwner.player(java.util.UUID.randomUUID()))) {
+                for (var mode : List.of(ConversationTitleService.Mode.SAME_MODEL, ConversationTitleService.Mode.DEEPSEEK)) {
+                    var settings = new ConversationTitleService.Settings(mode, 28, 20, target);
+                    for (String missing : java.util.Arrays.asList(null, "   ", "***")) {
+                        var ref = sessions.deleteAllConversations(owner).join();
+                        assertTrue(ConversationTitleService.requestsNativeTitle(settings, ref, adapter));
+                        var claim = titles.claim(owner, ref.id(), "First question", 28).join();
+                        titles.generate(claim, settings, target, "First question", "Answer", true, missing);
+                        var saved = finished(sessions, owner, ref.id(), "FALLBACK");
+                        assertEquals("First question", saved.title());
+                        assertFalse(ConversationTitleService.requestsNativeTitle(settings, saved, adapter));
+                        assertNull(titles.claim(owner, ref.id(), "Second question", 28).join());
+                    }
+                    var ref = sessions.deleteAllConversations(owner).join();
+                    var claim = titles.claim(owner, ref.id(), "Question", 28).join();
+                    var renamed = sessions.renameConversation(owner, ref.id(), "My title").join();
+                    titles.generate(claim, settings, target, "Question", "Answer", true, "Automatic title");
+                    assertFalse(ConversationTitleService.requestsNativeTitle(settings, renamed, adapter));
+                    assertEquals("My title", sessions.getConversation(owner, ref.id()).join().title());
+                }
+            }
+        }
+    }
+
+    @Test void nativeTitleRequestUsesActualAdapterAcrossAllTitleModes() {
+        try (var sessions = new ConversationRepository(data.toFile())) {
+            for (var owner : List.of(ConversationOwner.console(), ConversationOwner.publicAi(),
+                    ConversationOwner.player(java.util.UUID.randomUUID()))) {
+                var ref = sessions.getActiveConversation(owner).join();
+                for (var mode : ConversationTitleService.Mode.values()) {
+                    var settings = new ConversationTitleService.Settings(mode, 28, 20, null);
+                    assertEquals(mode != ConversationTitleService.Mode.NONE,
+                            ConversationTitleService.requestsNativeTitle(settings, ref, new DeepSeekAdapter(5)));
+                    assertFalse(ConversationTitleService.requestsNativeTitle(settings, ref, new OpenAIAdapter(5)));
+                }
+            }
+        }
     }
 
     private static String chat(String title, boolean nativeTitle) {
@@ -235,7 +299,7 @@ class ConversationTitleServiceTest {
         return "http://127.0.0.1:" + server.getAddress().getPort();
     }
 
-    private static ConversationRef finished(ConversationRepository db, ConversationOwner owner, long id, String status) throws Exception {
+    static ConversationRef finished(ConversationRepository db, ConversationOwner owner, long id, String status) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         ConversationRef ref;
         do {

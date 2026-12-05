@@ -61,6 +61,13 @@ public final class CompletionReasons {
         if(a.isEmpty() || !a.get(0).isJsonObject()) throw new ProtocolException("Missing provider candidate/choice");
         return a.get(0).getAsJsonObject();
     }
+    private static String nativeTitle(JsonObject message) {
+        JsonElement title = message.get("title");
+        if (title == null || !title.isJsonPrimitive() || !title.getAsJsonPrimitive().isString()) return null;
+        String text = title.getAsString();
+        return text.isBlank() ? null : text;
+    }
+
     public static ApiAdapter.AdapterResponse chatResponse(String text, boolean deepSeek) throws ProtocolException {
         try {
         JsonObject root=root(text), choice=first(requiredArray(root,"choices")), message=requiredObject(choice,"message");
@@ -71,7 +78,7 @@ public final class CompletionReasons {
         String reasoning=optionalString(message,"reasoning_content");
         return new ApiAdapter.AdapterResponse(content, reasoning.isEmpty() ? null : reasoning,
                 CacheUsageParser.parse(root), null, java.util.List.of(), status, reason,
-                TokenUsageParser.parse(root), deepSeek ? optionalString(message, "title") : null, ProviderResponseMetadata.encode(
+                TokenUsageParser.parse(root), deepSeek ? nativeTitle(message) : null, ProviderResponseMetadata.encode(
                         deepSeek ? "deepseek" : "openai", "chat-completions", root, null, message));
         } catch (RuntimeException e) { throw new ProtocolException("Invalid Chat response fields", e); }
     }

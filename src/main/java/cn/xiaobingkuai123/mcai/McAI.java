@@ -196,6 +196,7 @@ public class McAI extends JavaPlugin {
                 nextModes.put(mode, next);
             }
             PublicAiManager.Settings.read(this);
+            StreamFlushPolicy.bufferPoints(candidate, "ai.personal.streaming.reasoning-buffer-code-points");
             validateDisplayModes(nextModes);
             SessionDisplay.zone(candidate, java.time.ZoneId.systemDefault());
             ConversationTitleService.Settings.read(candidate);

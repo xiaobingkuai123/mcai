@@ -58,7 +58,7 @@ class ProviderThinkingFlowTest {
         final List<AiStreamClient.Delta> events = new ArrayList<>();
         final AtomicBoolean valid = new AtomicBoolean(true);
         final ChatManager.ApiRequestProfile profile;
-        final PublicAiManager.PublicBossBars bars = new PublicAiManager.PublicBossBars(scheduler, valid::get, (viewer, key) -> key, null);
+        final PublicAiManager.PublicBossBars bars = new PublicAiManager.PublicBossBars(scheduler, valid::get, (viewer, key) -> key, null, 96);
         String thinkingTitle, answerTitle;
         PublicFlow(ApiAdapter adapter) { this(adapter, "summary"); }
         PublicFlow(ApiAdapter adapter, String display) {

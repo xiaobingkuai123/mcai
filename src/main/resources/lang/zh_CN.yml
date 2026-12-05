@@ -131,6 +131,7 @@ stream-thinking-title: "AI 思考中"
 stream-answer-title: "AI 回答中"
 
 public-ai-save-failed: "&c公共 AI 状态保存失败，请检查服务器日志和文件权限。"
+personal-ai-disabled: "&c私人 AI 已禁用。"
 public-ai-disabled: "&c公共 AI 未启用。"
 public-ai-locked: "&c公共 AI 已锁定，请管理员清空公共历史。"
 public-ai-pending: "&e公共 AI 正在等待管理员决策。"

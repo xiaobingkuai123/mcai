@@ -22,7 +22,7 @@ class PlayerStreamOutputTest {
         void tick(){Runnable task=delayed.poll();if(task!=null)task.run();}
     }
     static final class Fixture {
-        final Scheduler scheduler=new Scheduler(); final AtomicLong clock=new AtomicLong();
+        final Scheduler scheduler=new Scheduler();
         final AtomicBoolean online=new AtomicBoolean(true), enabled=new AtomicBoolean(true);
         final List<String> messages=new ArrayList<>();
         final Player player=(Player) Proxy.newProxyInstance(Player.class.getClassLoader(),new Class<?>[]{Player.class},(proxy,method,args)->{
@@ -32,17 +32,43 @@ class PlayerStreamOutputTest {
             if(method.getReturnType()==boolean.class)return false;
             return null;
         });
-        final PlayerStreamOutput output=new PlayerStreamOutput(null,player,scheduler,enabled::get,k->k,clock::get,()->{},java.util.logging.Logger.getAnonymousLogger(),1000,48,true,0);
+        final PlayerStreamOutput output;
+        Fixture() { this(0); }
+        Fixture(int bufferPoints) {
+            output = new PlayerStreamOutput(null, player, scheduler, enabled::get, k -> k,
+                    () -> {}, java.util.logging.Logger.getAnonymousLogger(), 1000, 48, true, 0, bufferPoints);
+        }
         void reasoning(String text){output.accept(new AiStreamClient.Delta(text,""));}
     }
-    @Test void reasoningFlushesWithoutAnyAnswerAt500msFromArrivalAndTickIsBounded(){
-        var f=new Fixture();f.reasoning("short");f.clock.set(500_000_000);f.scheduler.run();
-        assertEquals(List.of("reasoning-summary-label","short"),f.messages);assertEquals(4,f.scheduler.delay);
+    @Test void earlyFlushUsesRealNewlinesOrTheConfiguredCodePointThreshold() {
+        var auto = new Fixture();
+        auto.reasoning("a".repeat(100));
+        auto.scheduler.run();
+        assertTrue(auto.messages.isEmpty());
+        auto.reasoning("\n");
+        auto.scheduler.run();
+        assertEquals(List.of("reasoning-summary-label", "a".repeat(100)), auto.messages);
+
+        var numeric = new Fixture(2);
+        numeric.reasoning("\uD83D\uDE00");
+        numeric.scheduler.run();
+        assertTrue(numeric.messages.isEmpty());
+        numeric.reasoning("b");
+        numeric.scheduler.run();
+        assertEquals(List.of("reasoning-summary-label", "\uD83D\uDE00b"), numeric.messages);
     }
-    @Test void shortBufferWaitsThenFlushesOnScheduledTick(){
-        var f=new Fixture();f.reasoning("a");f.scheduler.run();assertTrue(f.messages.isEmpty());
-        f.clock.set(499_999_999);f.scheduler.tick();assertTrue(f.messages.isEmpty());
-        f.clock.set(500_000_000);f.scheduler.tick();assertEquals(List.of("reasoning-summary-label","a"),f.messages);
+    @Test void scheduledTicksDoNotFlushBelowThreshold() {
+        for (int bufferPoints : List.of(0, 2)) {
+            var fixture = new Fixture(bufferPoints);
+            fixture.reasoning("a");
+            fixture.scheduler.run();
+            assertEquals(4, fixture.scheduler.delay);
+            for (int tick = 0; tick < 20; tick++) fixture.scheduler.tick();
+            assertTrue(fixture.messages.isEmpty());
+            fixture.output.finish("answer", null);
+            fixture.scheduler.run();
+            assertEquals(List.of("reasoning-summary-label", "a", "answer-label", "answer"), fixture.messages);
+        }
     }
     @Test void finishFlushesRemainingBeforeSeparateAnswerWithoutRepeatingSummaryOrLabels(){
         var f=new Fixture();f.reasoning("first\n");f.scheduler.run();f.reasoning("last");

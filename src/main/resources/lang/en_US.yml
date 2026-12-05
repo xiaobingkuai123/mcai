@@ -131,6 +131,7 @@ stream-thinking-title: "AI thinking"
 stream-answer-title: "AI answering"
 
 public-ai-save-failed: "&cUnable to save public AI state; check server logs and file permissions."
+personal-ai-disabled: "&cPrivate AI is disabled."
 public-ai-disabled: "&cPublic AI is disabled."
 public-ai-locked: "&cPublic AI is locked. Ask an administrator to clear public history."
 public-ai-pending: "&ePublic AI is waiting for an administrator decision."
