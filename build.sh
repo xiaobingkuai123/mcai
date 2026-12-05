@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
-languages=(zh_CN en_US)
+languages=(en_US zh_CN)
 modes=(bundled paper)
 
 set_text() {
@@ -11,7 +11,7 @@ set_text() {
         heading='McAI 编译工具'
         language_title='[1/2] 配置文件注释语言'
         dependency_title='[2/2] Gson 和 SQLite 依赖'
-        language_options=('简体中文' '英文')
+        language_options=('英文' '简体中文')
         dependency_options=('自包含（将依赖打包进 JAR）' '由 Paper / Folia 启动时下载')
         navigation='↑ / ↓ 选择 · Enter 确认 · Q 退出'
         back_hint=' · B 返回'
@@ -19,14 +19,16 @@ set_text() {
         missing_config='找不到所选的 config.yml。'
         missing_maven='找不到 Maven（mvn），请确认它已加入 PATH。'
         building='正在编译 McAI'
-        build_success='编译成功。'
+        build_success='编译成功。插件 JAR：'
+        build_log_label='构建日志：'
+        missing_artifact='未能在 target 中找到唯一的 McAI 插件 JAR。'
         build_failure='编译失败（退出码：%s）。'
         exit_prompt='按 Enter 退出。'
     else
         heading='McAI Build'
         language_title='[1/2] Configuration comment language'
         dependency_title='[2/2] Gson and SQLite dependencies'
-        language_options=('Simplified Chinese' 'English')
+        language_options=('English' 'Simplified Chinese')
         dependency_options=('Bundle dependencies in the JAR' 'Download on Paper / Folia startup')
         navigation='↑ / ↓ Select · Enter Confirm · Q Quit'
         back_hint=' · B Back'
@@ -34,7 +36,9 @@ set_text() {
         missing_config='Selected config.yml was not found.'
         missing_maven='Maven (mvn) was not found on PATH.'
         building='Building McAI'
-        build_success='Build succeeded.'
+        build_success='Build succeeded. Plugin JAR: '
+        build_log_label='Build log: '
+        missing_artifact='Expected exactly one McAI plugin JAR in target.'
         build_failure='Build failed (exit code: %s).'
         exit_prompt='Press Enter to exit.'
     fi
@@ -66,7 +70,7 @@ render_menu() {
 }
 
 interactive_menu() {
-    local step=language language_index=1 mode_index=0 key sequence
+    local step=language language_index=0 mode_index=0 key sequence
     while true; do
         if [[ $step == language ]]; then
             render_menu "$step" "$language_index" "$language_index"
@@ -127,6 +131,8 @@ case "$mode" in
     *) usage; exit 2 ;;
 esac
 
+build_log=
+artifact=
 run_build() {
     if [[ ! -f "$config_dir/config.yml" ]]; then
         printf '%s\n' "$missing_config" >&2
@@ -137,17 +143,43 @@ run_build() {
         return 1
     fi
     printf '\n%s | %s | %s\n\n' "$building" "$language" "${dependency_options[mode_index]}"
-    mvn -B -ntp "${profile[@]}" "-Dmcai.config.directory=$config_dir" clean package
+    build_log=$(mktemp "${TMPDIR:-/tmp}/mcai-build.XXXXXXXX") || return 1
+    build_log="$(cd -- "$(dirname -- "$build_log")" && pwd -P)/${build_log##*/}"
+    local -a build_status jars=()
+    mvn -B -ntp "${profile[@]}" "-Dmcai.config.directory=$config_dir" clean package 2>&1 | tee "$build_log"
+    build_status=("${PIPESTATUS[@]}")
+    if (( build_status[0] != 0 )); then
+        return "${build_status[0]}"
+    fi
+    if (( build_status[1] != 0 )); then
+        return "${build_status[1]}"
+    fi
+    local jar
+    for jar in target/mcai-*.jar; do
+        case "$jar" in
+            *-sources.jar|*-javadoc.jar) continue ;;
+        esac
+        if [[ -f $jar ]]; then
+            jars+=("$jar")
+        fi
+    done
+    if (( ${#jars[@]} != 1 )); then
+        printf '%s\n' "$missing_artifact" >&2
+        return 1
+    fi
+    artifact="$(pwd -P)/${jars[0]}"
 }
 
 status=0
 run_build || status=$?
+if (( status == 0 )); then
+    rm -f -- "$build_log"
+    printf '\n%s%s\n' "$build_success" "$artifact"
+elif [[ -n $build_log ]]; then
+    printf "\n$build_failure\n" "$status" >&2
+    printf '%s%s\n' "$build_log_label" "$build_log" >&2
+fi
 if $interactive; then
-    if (( status == 0 )); then
-        printf '\n%s\n' "$build_success"
-    else
-        printf "\n$build_failure\n" "$status" >&2
-    fi
     printf '%s\n' "$exit_prompt"
     IFS= read -r || :
 fi
