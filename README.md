@@ -17,6 +17,10 @@ McAI provides private and shared public AI conversations for Minecraft Paper and
 
 [Compare v1.0.2 with v1.0.3](https://github.com/xiaobingkuai123/mcai/compare/v1.0.2...v1.0.3).
 
+### Updates on `main` after the 1.0.3 tag
+
+Build from `main` for DeepSeek native titles, the private AI switch, and the updated streaming settings described below. The release downloads are builds from the `v1.0.3` tag.
+
 ## Requirements
 
 - Java 21 or later.
@@ -46,6 +50,7 @@ See [config.yml](src/main/resources/config.yml) for annotated settings. Edit `pl
 | `ai.adapters.<provider>` | Credentials, Base URL, API type, and provider-specific options. |
 | `ai.adapters.request` | Timeout, retries, global streaming switch, and sampling where supported. |
 | `ai.adapters.request.log-cache-usage` | Cache-log switch, enabled by default. Does not disable caching or Token Usage logs. |
+| `ai.personal.enabled` | Enable private AI requests for players and the console. Public AI has its own switch. |
 | `ai.personal.modes` | Independent settings for `normal`, `normal-thinking`, `advanced`, and `advanced-thinking`. |
 | `ai.personal.prompt.system` | Private system prompt. |
 | `ai.sessions` | SQLite database, automatic titles, display options, and conversation defaults. |
@@ -84,7 +89,10 @@ Token limits are not character limits. Thinking may consume the output budget. T
 
 ### Streaming, completion, and usage
 
-Private streams use BossBar previews and optional thinking text; final answers are sent after protocol completion is checked. Public stream deltas are used only for BossBar previews, followed by a broadcast of the final answer. Public `audience: asker` restricts previews, not the final broadcast.
+Private streams use BossBar previews and optional thinking text; final answers are sent after protocol completion is checked. Public stream deltas are used only for BossBar previews, followed by a broadcast of the final answer. Public `audience: asker` restricts who sees the preview. The final answer is broadcast.
+
+- `ai.personal.streaming.reasoning-buffer-code-points` defaults to `auto`, which flushes thinking text on model newlines. A positive integer also flushes when the buffer reaches that many Unicode code points. The remaining text is sent at stream completion.
+- `ai.public.streaming.buffer-code-points` sets the threshold for early BossBar refreshes as a positive integer (default `96`). `ai.public.streaming.flush-interval-ticks` sets the scheduled refresh interval (default `4`, minimum `1`).
 
 Chat Completions `[DONE]` indicates transport termination. Model finish reasons, terminal events, and Usage are handled separately. Tool-call loops are not implemented; tool-call results cannot become ordinary completed text rounds. Failed and incomplete requests follow the existing failure/refund path. Valid refusals do not trigger empty-answer refunds.
 
@@ -133,7 +141,7 @@ Private histories are scoped to each player. The console and public AI each have
 
 Use `/ai session` or the Java or Bedrock menu to manage private conversations. `/ai session clear` opens a confirmation for clearing private history. Administrators can manage shared and console conversations from the main menu. Public AI responds to `@AI <question>` by default, and `/ai public setname <name>` changes the trigger. Public requests have separate costs, prompts, and context limits. The asker's logout does not cancel a public request. Context templates support `{player}` and optional PlaceholderAPI placeholders.
 
-The default `ai.sessions.title.mode` is `same-model`. Use `deepseek` to send the first question and answer to the configured DeepSeek connection for title generation, or `none` to retain the localized default title. Use `ai.sessions.display` to configure who can see provider/model and title status and which time zone is used in session views.
+The default `ai.sessions.title.mode` is `same-model`. For a conversation handled by DeepSeek, both `same-model` and `deepseek` use the native title from the first chat response. If the title is missing or invalid, McAI uses a local fallback without a second API request. For other providers, `same-model` requests a title from the current model and `deepseek` requests it from the configured DeepSeek connection. `none` disables automatic titles. Manually assigned titles are preserved. Use `ai.sessions.display` to configure who can see provider/model and title status and which time zone is used in session views.
 
 ## Points and limits
 
@@ -143,7 +151,7 @@ Permission groups are matched in file order; the last matching group wins, with 
 
 ## Build and validation
 
-Use Java 21 or later and Maven. On Windows, run `build.bat`. On Linux or macOS, run `bash build.sh`. Use the arrow keys and Enter to choose the configuration comment language and dependency mode. English is preselected. Press B in the dependency menu to go back or Q to quit.
+Use Java 21 or later and Maven. On Windows, run `build.bat`. On Linux or macOS, run `bash build.sh`. Use the arrow keys and Enter to choose the configuration comment language and dependency mode. English appears first and is preselected. Press B in the dependency menu to go back or Q to quit.
 
 For scripted builds, pass a language (`en_US` or `zh_CN`) and dependency mode (`paper` or `bundled`).
 
@@ -154,7 +162,7 @@ bash build.sh en_US paper
 bash build.sh zh_CN bundled
 ```
 
-The `paper` mode creates `target/mcai-1.0.3-paper.jar` and declares Gson and SQLite JDBC in `plugin.yml` for Paper or Folia to load. The `bundled` mode creates `target/mcai-1.0.3.jar` with Gson and SQLite JDBC included. Each build cleans `target/`, so copy any artifact you want to keep before selecting another combination. Both config templates expose the same settings.
+The `paper` mode creates `target/mcai-1.0.3-paper.jar` and declares Gson and SQLite JDBC in `plugin.yml` for Paper or Folia to load. The `bundled` mode creates `target/mcai-1.0.3.jar` with Gson and SQLite JDBC included. Each build cleans `target/`, so copy any artifact you want to keep before selecting another combination. Both config templates expose the same settings. The scripts print the absolute path to the plugin JAR on success and the path to the retained Maven log on failure.
 
 The GitHub release includes the two `paper` plugin JARs plus source and Javadoc JARs. Use the scripts above to build your preferred combination locally. Run `mvn clean verify` for a bundled build with Chinese configuration comments and the Maven test suite.
 
