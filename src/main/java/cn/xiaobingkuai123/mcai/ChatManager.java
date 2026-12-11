@@ -22,6 +22,23 @@ public class ChatManager {
         this.economyManager = economyManager;
     }
 
+    void stop(Player player) {
+        plugin.schedulerAdapter.runTask(player, () -> {
+            UUID id = player.getUniqueId();
+            PlayerStreamOutput output;
+            synchronized (plugin.playerHistoryLock(id)) {
+                if (!plugin.activePlayerRequests.containsKey(id)) {
+                    player.sendMessage(plugin.languageManager.get(player, "stream-stop-idle"));
+                    return;
+                }
+                plugin.invalidatePlayerRequests(id);
+                output = plugin.activeStreamOutputs.remove(id);
+            }
+            if (output != null) output.closeNow();
+            player.sendMessage(plugin.languageManager.get(player, "stream-stop-success"));
+        });
+    }
+
     boolean personalEnabled() {
         return plugin.getConfig().getBoolean("ai.personal.enabled", true);
     }
@@ -40,7 +57,7 @@ public class ChatManager {
         if (!economyManager.performPreChecks(player, question, mode)) return;
         UUID playerId = player.getUniqueId();
         final String playerName = player.getName();
-        final Object requestToken = new Object();
+        final RequestLifecycle requestToken = new RequestLifecycle();
         final long historyGeneration;
 
         synchronized (plugin.playerHistoryLock(playerId)) {
@@ -109,7 +126,7 @@ public class ChatManager {
                 boolean nativeTitleRequested = ConversationTitleService.requestsNativeTitle(
                         titleSettings, session.ref(), configured.adapter());
                 ApiAdapter.AdapterResponse response = callPersonalApi(memory, configured, question, mode,
-                        output == null ? null : output::accept, active, nativeTitleRequested);
+                        output == null ? null : output::accept, active, nativeTitleRequested, requestToken);
 
                 if (output != null && output.isClosed()) throw new CancellationException("Player stream closed");
                 requireAccepted(response);
@@ -192,9 +209,9 @@ public class ChatManager {
                     });
                 }
             } catch (Exception e) {
-                economyManager.refundPoints(charge, modeCostFinal);
+                if (requestToken.claimRefund(e)) economyManager.refundPoints(charge, modeCostFinal);
 
-                if (!(e instanceof CancellationException)) {
+                if (!requestToken.cancelled() && !(e instanceof CancellationException)) {
                     plugin.getLogger().warning(plugin.languageManager.get(
                             "log-api-request-exception", "error", e.getClass().getSimpleName()));
                     plugin.schedulerAdapter.runTask(player, () -> {
@@ -226,7 +243,7 @@ public class ChatManager {
         try {
             plugin.schedulerAdapter.runAsync(worker);
         } catch (RuntimeException e) {
-            economyManager.refundPoints(charge, modeCost);
+            if (requestToken.claimRefund(e)) economyManager.refundPoints(charge, modeCost);
             if (output != null) {
                 plugin.activeStreamOutputs.remove(playerId, output);
                 output.closeNow();
@@ -357,7 +374,7 @@ public class ChatManager {
                     var titleSettings = ConversationTitleService.Settings.read(plugin.getConfig());
                     boolean nativeTitleRequested = ConversationTitleService.requestsNativeTitle(
                             titleSettings, session.ref(), configured.adapter());
-                    var response = callPersonalApi(memory, configured, question, mode, null, active, nativeTitleRequested);
+                    var response = callPersonalApi(memory, configured, question, mode, null, active, nativeTitleRequested, new RequestLifecycle());
                     requireAccepted(response);
                     String answer = visibleContent(response);
                     if (answer == null || answer.isBlank()) throw new IOException("AI returned an empty answer");
@@ -433,11 +450,11 @@ public class ChatManager {
 
     private ApiAdapter.AdapterResponse callPersonalApi(ConversationHistory memory, McAI.PersonalMode configured,
             String question, String mode, Consumer<AiStreamClient.Delta> streamListener,
-            java.util.function.BooleanSupplier active, boolean titleEnabled) throws Exception {
+            java.util.function.BooleanSupplier active, boolean titleEnabled, RequestLifecycle lifecycle) throws Exception {
         ApiRequestProfile profile = new ApiRequestProfile(configured.provider(), configured.adapter(),
                 configured.apiKey(), configured.baseUrl(), configured.model(), configured.maxTokens(),
                 plugin.getConfig().getString("ai.personal.prompt.system", ""), configured.thinking(),
-                configured.strengthType(), configured.thinkingBudget(), configured.strengthValue(),
+                configured.strengthType(), configured.thinkingBudget(), configured.reasoningEffort(),
                 plugin.getConfig().getDouble("ai.adapters.request.temperature", 0.7),
                 plugin.getConfig().getDouble("ai.adapters.request.top-p", 1.0),
                 plugin.getConfig().getInt("ai.adapters.request.timeout-seconds", 120),
@@ -454,7 +471,7 @@ public class ChatManager {
                     || "summary".equals(configured.display()) && delta.type() == AiStreamClient.EventType.ANTHROPIC_THINKING))
                 streamListener.accept(delta);
         };
-        return callApi(profile, memory, question, filtered, active, titleEnabled);
+        return callApi(profile, memory, question, filtered, active, titleEnabled, lifecycle);
     }
 
     /** Immutable session-specific settings; transport/retry/sampling settings remain shared. */
@@ -467,6 +484,12 @@ public class ChatManager {
     ApiAdapter.AdapterResponse callApi(ApiRequestProfile profile, ConversationHistory memory,
             String question, Consumer<AiStreamClient.Delta> streamListener,
             java.util.function.BooleanSupplier active, boolean titleEnabled) throws Exception {
+        return callApi(profile, memory, question, streamListener, active, titleEnabled, new RequestLifecycle());
+    }
+
+    ApiAdapter.AdapterResponse callApi(ApiRequestProfile profile, ConversationHistory memory,
+            String question, Consumer<AiStreamClient.Delta> streamListener,
+            java.util.function.BooleanSupplier active, boolean titleEnabled, RequestLifecycle lifecycle) throws Exception {
         ApiAdapter adapter = profile.adapter();
         String apiBaseUrl = profile.baseUrl();
         String apiKey = profile.apiKey();
@@ -496,7 +519,21 @@ public class ChatManager {
                     options.timeoutSeconds(), options.maxRetries(), options.streaming(), options.thinkingEnabled(),
                     options.thinkingBudget(), options.reasoningEffort(), resource, options.includeThoughts(), options.display(), options.titleEnabled());
             HttpRequest request = adapter.buildRequest(apiBaseUrl, apiKey, model, apiMessages, attempt);
-            return executeRequest(client, adapter, request, attempt, observed, active);
+            if (!active.getAsBoolean()) throw new CancellationException("AI request cancelled");
+            lifecycle.submit();
+            try {
+                var response = adapter instanceof cn.xiaobingkuai123.mcai.adapter.GeminiAdapter gemini
+                        ? GeminiContinuation.run(attempt.maxTokens(), attempt.timeoutSeconds(), lifecycle, active,
+                                (token, remaining, listener) -> executeRequest(client, adapter,
+                                        token == null ? request : gemini.buildRequest(apiBaseUrl, apiKey, model,
+                                                apiMessages, attempt, token, remaining),
+                                        attempt, listener, active, lifecycle), observed)
+                        : executeRequest(client, adapter, request, attempt, observed, active, lifecycle);
+                lifecycle.complete(response);
+                return response;
+            } finally {
+                lifecycle.detach();
+            }
         };
         return cachedContent == null ? operation.run(null)
                 : plugin.geminiCachedContentManager.withFallback(cachedContent, operation, emitted::get);
@@ -504,11 +541,30 @@ public class ChatManager {
 
     private ApiAdapter.AdapterResponse executeRequest(HttpClient client, ApiAdapter adapter, HttpRequest request,
             ApiRequestOptions options, Consumer<AiStreamClient.Delta> streamListener,
-            java.util.function.BooleanSupplier active) throws Exception {
-        ApiRequestRetry retry = new ApiRequestRetry(active);
+            java.util.function.BooleanSupplier active, RequestLifecycle lifecycle) throws Exception {
+        try {
+            return executeWithRetry(client, adapter, request, options, streamListener, active, lifecycle);
+        } catch (AiStreamClient.ApiHttpException error) {
+            lifecycle.observe(error.error().usage());
+            logTokenUsage(error.error().usage());
+            throw error;
+        } catch (AiStreamClient.ProviderProtocolException error) {
+            lifecycle.observe(error.error().usage());
+            if (!options.streaming()) logTokenUsage(error.error().usage());
+            throw error;
+        }
+    }
+
+    private ApiAdapter.AdapterResponse executeWithRetry(HttpClient client, ApiAdapter adapter, HttpRequest request,
+            ApiRequestOptions options, Consumer<AiStreamClient.Delta> streamListener,
+            java.util.function.BooleanSupplier active, RequestLifecycle lifecycle) throws Exception {
+        ApiRequestRetry retry = new ApiRequestRetry(active, Thread::sleep, lifecycle);
         if (options.streaming()) {
             ApiAdapter.AdapterResponse streamed = retry.stream(
-                    client, adapter, request, streamListener, options.maxRetries(), this::logTokenUsage);
+                    client, adapter, request, streamListener, options.maxRetries(), usage -> {
+                        lifecycle.observe(usage);
+                        logTokenUsage(usage);
+                    });
             logCacheUsage(streamed.cacheUsage());
             logTokenUsage(streamed.tokenUsage());
             diagnoseStatus(streamed);
@@ -520,6 +576,10 @@ public class ChatManager {
         if (status >= 200 && status < 300) {
             String body = httpResponse.body();
             try {
+                if (adapter instanceof cn.xiaobingkuai123.mcai.adapter.DeepSeekAdapter) {
+                    var root = com.google.gson.JsonParser.parseString(body).getAsJsonObject();
+                    if (root.has("error")) throw new AiStreamClient.ProviderProtocolException(ProviderError.parse(root, request));
+                }
                 ApiAdapter.AdapterResponse response = adapter.parseResponse(body);
                 ApiAdapter.CacheUsage cacheUsage = CacheUsageParser.parse(
                         new com.google.gson.JsonParser().parse(body).getAsJsonObject());
@@ -528,7 +588,7 @@ public class ChatManager {
                         : TokenUsageParser.parse(com.google.gson.JsonParser.parseString(body).getAsJsonObject());
                 logCacheUsage(cacheUsage); logTokenUsage(tokenUsage); diagnoseStatus(response);
                 return new ApiAdapter.AdapterResponse(response.content(), response.reasoning(),
-                        cacheUsage, response.reasoningSignature(), response.contentBlocks(), response.completionStatus(), response.finishReason(), tokenUsage, response.generatedTitle(), response.providerMetadataJson());
+                        cacheUsage, response.reasoningSignature(), response.contentBlocks(), response.completionStatus(), response.finishReason(), tokenUsage, response.generatedTitle(), response.providerMetadataJson(), response.continuationToken());
             } catch (com.google.gson.JsonParseException | IllegalStateException e) {
                 plugin.getLogger().warning(plugin.languageManager.get("log-provider-invalid-response",
                         "length", Integer.toString(body.length())));

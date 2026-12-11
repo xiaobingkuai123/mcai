@@ -249,3 +249,6 @@ log-token-usage: "AI Token 用量：输入 {input}，输出 {output}，合计 {t
 log-provider-unsupported-state: "AI 返回了不支持的结束状态，响应中保留了厂商返回的原因。"
 log-provider-invalid-response: "AI 厂商返回了无效响应，响应长度为 {length}。"
 api-response-status: "AI 响应状态：{status}"
+stream-stop-success: "已停止你的私人 AI 请求。"
+stream-stop-idle: "当前没有正在运行的私人 AI 请求。"
+help-stop: "/ai stop - 停止你的私人 AI 请求"

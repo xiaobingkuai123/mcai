@@ -121,7 +121,7 @@ class ProviderThinkingFlowTest {
                 + "{\"text\":\" done\",\"thoughtSignature\":\"OPAQUE-SECRET\"},{\"thoughtSignature\":\"ONLY-SIGNATURE\"}";
         var response = stream(adapter, event(gemini(first, false)) + event(gemini(second, true)), flow::accept);
         assertEquals("thought one twolate thought", response.reasoning()); assertEquals("answer done", response.content());
-        assertTrue(flow.thinkingTitle.contains("thought one two")); assertFalse(flow.answerTitle.contains("SECRET"));
+        assertTrue(flow.thinkingTitle.contains("two")); assertFalse(flow.thinkingTitle.contains("thought one")); assertFalse(flow.answerTitle.contains("SECRET"));
         assertTrue(flow.events.stream().noneMatch(d -> (d.content() + d.reasoning()).contains("SIGNATURE")));
         assertEquals(AiStreamClient.EventType.GEMINI_THOUGHT_SUMMARY, flow.events.get(0).type());
         assertEquals("OPAQUE-SECRET", response.contentBlocks().get(4).signature());
@@ -214,5 +214,36 @@ class ProviderThinkingFlowTest {
         var json=JsonParser.parseString(BatchFixRegressionTest.body(request)).getAsJsonObject();
         assertEquals("adaptive",json.getAsJsonObject("thinking").get("type").getAsString()); assertEquals("omitted",json.getAsJsonObject("thinking").get("display").getAsString());
         assertEquals("opaque+/=",json.getAsJsonArray("messages").get(1).getAsJsonObject().getAsJsonArray("content").get(0).getAsJsonObject().get("signature").getAsString());
+    }
+
+    @Test void responsesSummaryPartsReplacePreviewAndDoneDoesNotDuplicate() throws Exception {
+        var adapter = new OpenAIResponsesAdapter(5);
+        var flow = new PublicFlow(adapter);
+        String data = summaryEvent("a", 0, 0, "delta", "old")
+                + summaryEvent("a", 0, 0, "done", "old")
+                + summaryEvent("a", 0, 1, "delta", "new")
+                + summaryEvent("a", 0, 1, "delta", " part")
+                + summaryEvent("b", 1, 0, "done", "other item")
+                + event("{\"type\":\"response.output_text.delta\",\"delta\":\"answer\"}")
+                + event("{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}");
+        var titles = new java.util.ArrayList<String>();
+        var response = stream(adapter, data, delta -> { flow.accept(delta); titles.add(flow.title()); });
+        assertEquals("oldnew partother item", response.reasoning());
+        assertEquals(5, titles.size());
+        assertFalse(titles.get(1).contains("old"));
+        assertTrue(titles.get(2).contains("new part"));
+        assertTrue(titles.get(3).contains("other item"));
+        assertFalse(titles.get(3).contains("new part"));
+        assertTrue(titles.get(4).contains("answer"));
+    }
+
+    private static String summaryEvent(String item, int output, int part, String kind, String text) {
+        var root = new com.google.gson.JsonObject();
+        root.addProperty("type", "response.reasoning_summary_text." + kind);
+        root.addProperty("item_id", item);
+        root.addProperty("output_index", output);
+        root.addProperty("summary_index", part);
+        root.addProperty("done".equals(kind) ? "text" : "delta", text);
+        return event(root.toString());
     }
 }

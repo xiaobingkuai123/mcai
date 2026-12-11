@@ -29,15 +29,21 @@ public final class AiStreamClient {
         private final String reasoning;
         private final String content;
         private final EventType type;
+        private final String segmentId;
         public Delta(String reasoning, String content) {
             this(reasoning, content, reasoning != null && !reasoning.isEmpty()
                     ? EventType.RAW_REASONING : EventType.FINAL_ANSWER);
         }
         public Delta(String reasoning, String content, EventType type) {
+            this(reasoning, content, type, null);
+        }
+        public Delta(String reasoning, String content, EventType type, String segmentId) {
             this.reasoning = reasoning;
+            this.segmentId = segmentId;
             this.content = content;
             this.type = java.util.Objects.requireNonNull(type);
         }
+        public String segmentId() { return segmentId; }
         public EventType type() { return type; }
         public String reasoning() { return reasoning; }
         public String content() { return content; }
@@ -54,6 +60,11 @@ public final class AiStreamClient {
 
     static ApiAdapter.AdapterResponse send(HttpClient client, ApiAdapter adapter, HttpRequest original,
             Consumer<Delta> listener, Consumer<ApiAdapter.TokenUsage> partialUsage) throws Exception {
+        return send(client, adapter, original, listener, partialUsage, null);
+    }
+
+    static ApiAdapter.AdapterResponse send(HttpClient client, ApiAdapter adapter, HttpRequest original,
+            Consumer<Delta> listener, Consumer<ApiAdapter.TokenUsage> partialUsage, RequestLifecycle lifecycle) throws Exception {
         HttpRequest request = toStreamingRequest(adapter, original);
 
         Duration timeout = request.timeout().orElse(Duration.ofSeconds(120));
@@ -74,6 +85,7 @@ public final class AiStreamClient {
         });
 
         try (InputStream body = response.body()) {
+            if (lifecycle != null) lifecycle.attach(body);
             long remaining = Math.max(0, deadline - System.nanoTime());
             ScheduledFuture<?> timeoutTask = watchdog.schedule(() -> {
                 timedOut.set(true);
@@ -82,7 +94,9 @@ public final class AiStreamClient {
 
             try {
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    throw new ApiHttpException(response.statusCode());
+                    byte[] bytes = body.readNBytes(ProviderError.LIMIT + 1);
+                    throw new ApiHttpException(response.statusCode(), response.headers().firstValue("Retry-After").orElse(null),
+                            bytes.length > ProviderError.LIMIT ? "" : new String(bytes, StandardCharsets.UTF_8), request);
                 }
 
                 String contentType = response.headers().firstValue("Content-Type").orElse("");
@@ -94,7 +108,7 @@ public final class AiStreamClient {
 
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(body, StandardCharsets.UTF_8))) {
-                    readEvents(reader, adapter, accumulator);
+                    readEvents(reader, adapter, accumulator, request);
                     if (timedOut.get()) throw new HttpTimeoutException("AI stream timed out");
                     if (adapter instanceof GeminiAdapter && accumulator.generationCompleted) accumulator.streamTerminated = true;
                     if (!accumulator.streamTerminated || !accumulator.generationCompleted)
@@ -112,13 +126,14 @@ public final class AiStreamClient {
                         accumulator.content.toString(),
                         accumulator.reasoning.length() == 0 ? null : accumulator.reasoning.toString(),
                         accumulator.cacheUsage, accumulator.signature(), accumulator.blocks(), accumulator.completionStatus, accumulator.finishReason,
-                        TokenUsageParser.complete(accumulator.tokenUsage, accumulator.tokenUsage != null && accumulator.tokenUsage.complete()), accumulator.generatedTitle, accumulator.metadata()
+                        TokenUsageParser.complete(accumulator.tokenUsage, accumulator.tokenUsage != null && accumulator.tokenUsage.complete()), accumulator.generatedTitle, accumulator.metadata(), accumulator.continuationToken
                 );
             } catch (IOException e) {
                 if (timedOut.get()) throw new HttpTimeoutException("AI stream timed out");
                 throw e;
             } finally {
                 timeoutTask.cancel(false);
+                if (lifecycle != null) lifecycle.release(body);
             }
         } finally {
             watchdog.shutdown();
@@ -133,17 +148,35 @@ public final class AiStreamClient {
         }
     }
 
-    public static final class ProtocolException extends IOException {
+    public static class ProtocolException extends IOException {
         public ProtocolException(String message) { super(message); }
         public ProtocolException(String message, Throwable cause) { super(message, cause); }
     }
 
+    public static final class ProviderProtocolException extends ProtocolException {
+        private final ProviderError error;
+        public ProviderProtocolException(ProviderError error) {
+            super("AI provider returned an error");
+            this.error = error;
+        }
+        public ProviderError error() { return error; }
+    }
+
     public static final class ApiHttpException extends IOException {
         private final int statusCode;
-        public ApiHttpException(int statusCode) {
+        private final String retryAfter;
+        private final ProviderError error;
+        public ApiHttpException(int statusCode) { this(statusCode, null); }
+        ApiHttpException(int statusCode, String retryAfter) { this(statusCode, retryAfter, "", null); }
+        ApiHttpException(int statusCode, String retryAfter, String body, HttpRequest request) {
             super("AI HTTP " + statusCode);
             this.statusCode = statusCode;
+            this.retryAfter = retryAfter;
+            this.error = ProviderError.parse(body, request);
         }
+        public ProviderError error() { return error; }
+        public String responseBody() { return error.responseBody(); }
+        public String retryAfter() { return retryAfter; }
         public int statusCode() { return statusCode; }
     }
 
@@ -172,7 +205,7 @@ public final class AiStreamClient {
         return builder.build();
     }
 
-    private static void readEvents(BufferedReader reader, ApiAdapter adapter, Accumulator accumulator) throws Exception {
+    private static void readEvents(BufferedReader reader, ApiAdapter adapter, Accumulator accumulator, HttpRequest request) throws Exception {
         StringBuilder data = new StringBuilder();
         String eventName = "";
         String line;
@@ -180,7 +213,7 @@ public final class AiStreamClient {
         while ((line = reader.readLine()) != null) {
             if (line.isEmpty()) {
                 if (data.length() > 0) {
-                    parseEvent(adapter, eventName, data.toString(), accumulator);
+                    parseEvent(adapter, eventName, data.toString(), accumulator, request);
                     data.setLength(0);
                     if (accumulator.streamTerminated) return;
                 }
@@ -203,11 +236,11 @@ public final class AiStreamClient {
         }
 
         if (data.length() > 0) {
-            parseEvent(adapter, eventName, data.toString(), accumulator);
+            parseEvent(adapter, eventName, data.toString(), accumulator, request);
         }
     }
 
-    private static void parseEvent(ApiAdapter adapter, String eventName, String data, Accumulator accumulator) throws Exception {
+    private static void parseEvent(ApiAdapter adapter, String eventName, String data, Accumulator accumulator, HttpRequest request) throws Exception {
         String trimmed = data.trim();
         if (trimmed.isEmpty() || trimmed.startsWith(":")) return;
         if ("[DONE]".equals(trimmed)) {
@@ -218,9 +251,11 @@ public final class AiStreamClient {
             return;
         }
 
-        if ("error".equals(eventName)) throw new ProtocolException("Provider returned a stream error");
         // Gate non-JSON keepalives before parsing, but never swallow damaged JSON payloads.
-        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return;
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+            if ("error".equals(eventName)) throw new ProtocolException("Provider returned a stream error");
+            return;
+        }
         JsonElement parsed;
         try {
             parsed = JsonParser.parseString(trimmed);
@@ -229,6 +264,12 @@ public final class AiStreamClient {
         }
         if (!parsed.isJsonObject()) throw new ProtocolException("Expected a stream JSON object");
         JsonObject root = parsed.getAsJsonObject();
+        if (adapter instanceof GeminiAdapter) {
+            JsonElement token = root.remove("continuationToken");
+            if (token != null && token.isJsonPrimitive() && token.getAsJsonPrimitive().isString()) {
+                accumulator.continuationToken = token.getAsString();
+            }
+        }
         // Preserve the SSE event name separately from the provider's JSON object.
         JsonObject event = new JsonObject();
         if (eventName != null && !eventName.isEmpty()) event.addProperty("event", eventName);
@@ -246,8 +287,8 @@ public final class AiStreamClient {
         }
         accumulator.tokenUsage = TokenUsageParser.merge(accumulator.tokenUsage, TokenUsageParser.parse(root));
 
-        if ("error".equals(type) || root.has("error")) {
-            throw new ProtocolException("Provider returned a stream error");
+        if ("error".equals(eventName) || "error".equals(type) || root.has("error")) {
+            throw new ProviderProtocolException(ProviderError.parse(root, request));
         }
 
         if (adapter instanceof OpenAIResponsesAdapter) {
@@ -257,14 +298,14 @@ public final class AiStreamClient {
         } else if (adapter instanceof GeminiAdapter) {
             parseGemini(root, accumulator);
         } else {
-            parseChatCompletions(root, accumulator);
+            parseChatCompletions(root, accumulator, adapter instanceof DeepSeekAdapter);
         }
         } catch (RuntimeException error) {
             throw new ProtocolException("Invalid provider stream fields", error);
         }
     }
 
-    private static void parseChatCompletions(JsonObject root, Accumulator accumulator) throws IOException {
+    private static void parseChatCompletions(JsonObject root, Accumulator accumulator, boolean deepSeek) throws IOException {
         JsonArray choices = array(root, "choices");
         if (choices == null) throw new ProtocolException("Chat choices missing");
         if (choices.isEmpty()) {
@@ -290,7 +331,8 @@ public final class AiStreamClient {
 
         String finishReason = CompletionReasons.optionalString(choice, "finish_reason");
         if (!finishReason.isEmpty()) {
-            accumulator.finish(CompletionReasons.chat(finishReason), finishReason);
+            accumulator.finish(deepSeek ? CompletionReasons.deepSeek(finishReason)
+                    : CompletionReasons.chat(finishReason), finishReason);
         }
     }
 
@@ -340,14 +382,14 @@ public final class AiStreamClient {
         } else if ("response.reasoning_summary_text.delta".equals(type)) {
             String key = accumulator.summaryState(root);
             String delta = string(root, "delta");
-            if (!delta.isEmpty()) { accumulator.summaryDeltas.add(key); accumulator.emit(delta, ""); }
+            if (!delta.isEmpty()) { accumulator.summaryDeltas.add(key); accumulator.emit(delta, "", key); }
         } else if ("response.reasoning_summary_text.done".equals(type)
                 || "response.reasoning_summary_part.done".equals(type)) {
             String key = accumulator.summaryState(root);
             if (!accumulator.summaryDeltas.contains(key)) {
                 JsonObject part = object(root, "part");
                 String complete = "response.reasoning_summary_text.done".equals(type) ? string(root, "text") : string(part, "text");
-                if (!complete.isEmpty()) { accumulator.summaryDeltas.add(key); accumulator.emit(complete, ""); }
+                if (!complete.isEmpty()) { accumulator.summaryDeltas.add(key); accumulator.emit(complete, "", key); }
             }
         } else if ("response.output_text.delta".equals(type)) {
             accumulator.emit("", string(root, "delta"));
@@ -421,7 +463,7 @@ public final class AiStreamClient {
             block.text.append(string(value, "text"));
             if ("redacted_thinking".equals(block.type)) block.text.append(string(value, "data"));
             block.signature.append(string(value, "signature"));
-            if ("thinking".equals(block.type)) accumulator.emit(block.text.toString(), "");
+            if ("thinking".equals(block.type)) accumulator.emit(block.text.toString(), "", Integer.toString(index));
             if ("text".equals(block.type)) accumulator.emit("", block.text.toString());
             return;
         }
@@ -434,7 +476,7 @@ public final class AiStreamClient {
         if ("signature_delta".equals(deltaType) && "thinking".equals(block.type)) {
             block.signature.append(string(delta, "signature"));
         } else if ("thinking_delta".equals(deltaType) && "thinking".equals(block.type)) {
-            String text = string(delta, "thinking"); block.text.append(text); accumulator.emit(text, "");
+            String text = string(delta, "thinking"); block.text.append(text); accumulator.emit(text, "", Integer.toString(index));
         } else if ("text_delta".equals(deltaType) && "text".equals(block.type)) {
             String text = string(delta, "text"); block.text.append(text); accumulator.emit("", text);
         } else if ("input_json_delta".equals(deltaType)) {
@@ -490,7 +532,8 @@ public final class AiStreamClient {
                 boolean thought = part.has("thought") && !part.get("thought").isJsonNull()
                         && part.get("thought").getAsBoolean();
                 accumulator.geminiMetadata.add(part.deepCopy()); accumulator.geminiParts.add(GeminiAdapter.messagePart(part));
-                accumulator.emit(thought ? text : "", thought ? "" : text);
+                accumulator.emit(thought ? text : "", thought ? "" : text,
+                        thought ? Integer.toString(accumulator.geminiParts.size() - 1) : null);
             }
         }
 
@@ -544,6 +587,7 @@ public final class AiStreamClient {
         private final java.util.Set<Long> responseEvents = new java.util.HashSet<>();
         private JsonArray responseOutput = new JsonArray();
         private String generatedTitle;
+        private String continuationToken;
 
         private String metadata() {
             String provider = adapter instanceof DeepSeekAdapter ? "deepseek"
@@ -608,10 +652,14 @@ public final class AiStreamClient {
         }
 
         private void emit(String reasoningDelta, String contentDelta) {
+            emit(reasoningDelta, contentDelta, null);
+        }
+
+        private void emit(String reasoningDelta, String contentDelta, String segmentId) {
             if (reasoningDelta.isEmpty() && contentDelta.isEmpty()) return;
             reasoning.append(reasoningDelta);
             content.append(contentDelta);
-            if (!reasoningDelta.isEmpty()) listener.accept(new Delta(reasoningDelta, "", reasoningType));
+            if (!reasoningDelta.isEmpty()) listener.accept(new Delta(reasoningDelta, "", reasoningType, segmentId));
             if (!contentDelta.isEmpty()) listener.accept(new Delta("", contentDelta, EventType.FINAL_ANSWER));
         }
     }

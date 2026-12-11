@@ -53,7 +53,8 @@ class ApiRequestRetryTest {
     }
     @Test void ordinaryClientErrorIsNotRetried() throws Exception {
         serve(100, 401, "{}", false);
-        assertEquals(401, retry.send(client, request, 3).statusCode());
+        assertEquals(401, assertThrows(AiStreamClient.ApiHttpException.class,
+                () -> retry.send(client, request, 3)).statusCode());
         assertEquals(1, calls.get());
     }
     @Test void streamingRetriesBeforeOutputAndIgnoresHeartbeats() throws Exception {
@@ -112,5 +113,65 @@ class ApiRequestRetryTest {
             }, 1, () -> false));
             assertTrue(Thread.currentThread().isInterrupted());
         } finally { Thread.interrupted(); }
+    }
+
+    @Test void retryAfterSupportsSecondsAndHttpDatesAndIsCapped() {
+        var now = java.time.Instant.parse("2026-12-11T12:00:00Z");
+        assertEquals(2000, ApiRequestRetry.retryDelay("2", now, 1000));
+        assertEquals(3000, ApiRequestRetry.retryDelay("Fri, 11 Dec 2026 12:00:03 GMT", now, 1000));
+        assertEquals(0, ApiRequestRetry.retryDelay("Fri, 11 Dec 2026 11:59:00 GMT", now, 1000));
+        assertEquals(10000, ApiRequestRetry.retryDelay("120", now, 1000));
+        assertEquals(4000, ApiRequestRetry.retryDelay("invalid", now, 4000));
+    }
+
+    @Test void retries408BeforeOutput() throws Exception {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        assertEquals("ok", retry.execute(() -> {
+            if (attempts.incrementAndGet() == 1) throw new AiStreamClient.ApiHttpException(408, "0");
+            return "ok";
+        }, 1, () -> false));
+        assertEquals(2, attempts.get());
+    }
+
+    @Test void bothTransportsRetainSanitizedErrorAndDoNotRetryReportedUsage() {
+        request = HttpRequest.newBuilder(request.uri()).header("Authorization", "Bearer exact-secret")
+                .POST(HttpRequest.BodyPublishers.ofString("{}")).build();
+        serve(100, 429, "{\"error\":{\"type\":\"provider_error\",\"code\":\"quota\","
+                + "\"message\":\"limit reached: exact-secret; token=other-secret\"},"
+                + "\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}", false);
+        var normal = assertThrows(AiStreamClient.ApiHttpException.class, () -> retry.send(client, request, 3));
+        var streamed = assertThrows(AiStreamClient.ApiHttpException.class,
+                () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 3));
+        assertEquals(normal.error(), streamed.error());
+        assertEquals("quota", normal.error().code());
+        assertEquals("provider_error", normal.error().type());
+        assertNotNull(normal.error().usage());
+        assertTrue(normal.responseBody().contains("limit reached"));
+        assertFalse(normal.responseBody().contains("exact-secret"));
+        assertFalse(normal.responseBody().contains("other-secret"));
+        assertEquals(2, calls.get());
+    }
+
+    @Test void oversizedErrorsAreDiscardedByBothTransports() {
+        serve(100, 400, "{\"error\":{\"message\":\"" + "a".repeat(20_000) + "\"}}", false);
+        assertEquals("", assertThrows(AiStreamClient.ApiHttpException.class,
+                () -> retry.send(client, request, 3)).responseBody());
+        assertEquals("", assertThrows(AiStreamClient.ApiHttpException.class,
+                () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 3)).responseBody());
+        assertEquals(2, calls.get());
+    }
+
+    @Test void deepSeekTopLevelErrorHasSameShapeInBothTransports() {
+        String body = "{\"error\":{\"type\":\"server_error\",\"code\":\"unavailable\",\"message\":\"try later\"},"
+                + "\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}";
+        serve(0, 200, "event: error\ndata: " + body + "\n\n", true);
+        var adapter = new cn.xiaobingkuai123.mcai.adapter.DeepSeekAdapter(30);
+        var normal = assertThrows(AiStreamClient.ProviderProtocolException.class, () -> adapter.parseResponse(body));
+        var streamed = assertThrows(AiStreamClient.ProviderProtocolException.class,
+                () -> retry.stream(client, adapter, request, delta -> {}, 3));
+        assertEquals(normal.error(), streamed.error());
+        assertEquals("unavailable", normal.error().code());
+        assertNotNull(normal.error().usage());
+        assertEquals(1, calls.get());
     }
 }

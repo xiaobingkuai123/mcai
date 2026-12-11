@@ -249,3 +249,6 @@ log-token-usage: "AI token usage: input {input}, output {output}, total {total},
 log-provider-unsupported-state: "The AI returned an unsupported completion state. The provider's reason is retained in the response."
 log-provider-invalid-response: "The AI provider returned an invalid response of length {length}."
 api-response-status: "AI response status: {status}"
+stream-stop-success: "Stopped your private AI request."
+stream-stop-idle: "There is no private AI request running."
+help-stop: "/ai stop - Stop your private AI request"

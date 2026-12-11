@@ -24,12 +24,22 @@ public class DeepSeekAdapter implements ApiAdapter {
         thinking.addProperty("type", o.thinkingEnabled() ? "enabled" : "disabled");
         b.add("thinking", thinking);
         if (o.thinkingEnabled() && o.reasoningEffort() != null && !o.reasoningEffort().isBlank()) {
-            b.addProperty("reasoning_effort", o.reasoningEffort());
+            b.addProperty("reasoning_effort", normalizeEffort(o.reasoningEffort()));
         }
         if (!o.thinkingEnabled()) { b.addProperty("temperature", o.temperature()); b.addProperty("top_p", o.topP()); }
         if (o.streaming()) { JsonObject usage = new JsonObject(); usage.addProperty("include_usage", true); b.add("stream_options", usage); }
         return HttpRequest.newBuilder().uri(URI.create(ApiUrls.deepSeekChatCompletions(baseUrl))).header("Content-Type", "application/json").header("Authorization", "Bearer " + key).timeout(Duration.ofSeconds(o.timeoutSeconds())).POST(HttpRequest.BodyPublishers.ofString(b.toString())).build();
     }
+    static String normalizeEffort(String effort) {
+        String value = ModelCapabilities.normalize(effort);
+        return switch (value) {
+            case "none", "low", "high", "max" -> value;
+            case "minimal" -> "low";
+            case "medium", "xhigh" -> "high";
+            default -> throw new IllegalArgumentException("Unsupported DeepSeek reasoning_effort: " + value);
+        };
+    }
+
     @Override public AdapterResponse parseResponse(String text) throws cn.xiaobingkuai123.mcai.AiStreamClient.ProtocolException {
         return CompletionReasons.chatResponse(text, true);
     }

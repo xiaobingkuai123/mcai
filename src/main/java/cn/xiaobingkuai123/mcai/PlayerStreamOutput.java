@@ -61,10 +61,19 @@ public final class PlayerStreamOutput {
                 pendingReasoningChunks.offer(delta.reasoning());
                 if (reasoningBufferPoints > 0 || StreamFlushPolicy.hasNewline(delta.reasoning())) scheduleEarlyReasoningFlush();
             }
-            if(!previewState.answering){appendPreview(delta.reasoning()); schedulePump();}
+            if (!previewState.answering) {
+                if (!java.util.Objects.equals(previewSegment, delta.segmentId())) {
+                    previewSegment = delta.segmentId();
+                    previewState = new PreviewState(false, "");
+                }
+                appendPreview(delta.reasoning());
+                schedulePump();
+            }
         }
         if(delta.content()!=null&&!delta.content().isEmpty()){ if(!previewState.answering)previewState=new PreviewState(true,""); appendPreview(delta.content()); schedulePump(); }
     }
+    private String previewSegment;
+
     private void appendPreview(String delta){String cleaned=ChatColor.stripColor(delta);if(cleaned==null||cleaned.isEmpty())return;cleaned=cleaned.replaceAll("[\\r\\n\\t\\p{Cntrl}]+"," ");PreviewState p=previewState;String combined=p.text+cleaned;int count=combined.codePointCount(0,combined.length());if(count>windowChars)combined=combined.substring(combined.offsetByCodePoints(0,count-windowChars));previewState=new PreviewState(p.answering,combined);}
     private void schedulePump(){if(!pumpStarted.compareAndSet(false,true))return;scheduler.runTask(player,this::tick);}
     private void tick(){if(closed.get()||!enabled.getAsBoolean())return;try{if(!player.isOnline()){closeNow();return;}flushReasoningChat(false);PreviewState snap=previewState;boolean answer=snap.answering;String title=ChatColor.stripColor(label.apply(answer?"stream-answer-title":"stream-thinking-title"));Component name=Component.text(title+(snap.text.isEmpty()?"":" · "+snap.text));if(bar==null){displayedAnswerPhase=answer;bar=BossBar.bossBar(name,1.0f,answer?BossBar.Color.BLUE:BossBar.Color.PURPLE,BossBar.Overlay.PROGRESS);player.showBossBar(bar);}else{if(displayedAnswerPhase!=answer){displayedAnswerPhase=answer;bar.color(answer?BossBar.Color.BLUE:BossBar.Color.PURPLE);}bar.name(name);}}catch(RuntimeException e){long now=System.currentTimeMillis();if(now-lastTickErrorLog>5000){lastTickErrorLog=now;logger.warning("BossBar tick failed: "+e.getClass().getSimpleName());}}if(!closed.get()&&enabled.getAsBoolean())try{scheduler.runTaskLater(player,this::tick,updateTicks);}catch(RuntimeException e){try{hideBar();}catch(RuntimeException ignored){}}}
@@ -93,13 +102,8 @@ public final class PlayerStreamOutput {
         pendingChatReasoning.setLength(0);
     }
     private static void sendBody(Player player, String text, ChatColor color) {
-        String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
-        for (String line : normalized.split("\n", -1)) {
-            for (int offset = 0; offset < line.length();) {
-                int end = line.offsetByCodePoints(offset, Math.min(240, line.codePointCount(offset, line.length())));
-                player.sendMessage(color.toString() + line.substring(offset, end));
-                offset = end;
-            }
+        for (String line : DisplayText.lines(text, 240)) {
+            if (!line.isEmpty()) player.sendMessage(color.toString() + line);
         }
     }
     public void finish(String answer,String fullReasoning){scheduler.runTask(player,()->{if(!enabled.getAsBoolean()||!closed.compareAndSet(false,true))return;try{if(!player.isOnline()){pendingReasoningChunks.clear();return;}if(showReasoning&&pendingReasoningChunks.isEmpty()&&pendingChatReasoning.isEmpty()&&!reasoningLabelSent&&fullReasoning!=null&&!fullReasoning.isBlank())pendingReasoningChunks.offer(fullReasoning);flushReasoningChat(true);answerSound.run();player.sendMessage(label.apply("answer-label"));sendBody(player,answer,ChatColor.WHITE);}finally{scheduleHide();}});}

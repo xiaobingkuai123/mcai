@@ -21,6 +21,14 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
             sender.sendMessage(plugin.languageManager.get(sender, "command-block-denied"));
             return true;
         }
+        if (args.length > 0 && args[0].equalsIgnoreCase("stop")) {
+            if (sender instanceof Player player && player.hasPermission("mcai.use") && args.length == 1) {
+                plugin.chatManager.stop(player);
+            } else {
+                sender.sendMessage(plugin.languageManager.get(sender, "help-stop"));
+            }
+            return true;
+        }
         if (args.length > 0 && args[0].equalsIgnoreCase("session")) {
             if (sender instanceof Player player && player.hasPermission("mcai.use")) {
                 new SessionMenus(plugin, player, ConversationOwner.player(player.getUniqueId())).command(args);
@@ -218,6 +226,7 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
         sendPublicUsage(sender, lang::get);
         if (sender instanceof Player player && player.hasPermission("mcai.use")) {
             sender.sendMessage(lang.get("help-menu"));
+            sender.sendMessage(lang.get("help-stop"));
             sender.sendMessage(lang.get("help-chat", "normal", String.valueOf(plugin.normalCostPoints)));
             sender.sendMessage(lang.get("help-chat-think", "normalthink", String.valueOf(plugin.normalThinkCostPoints)));
             sender.sendMessage(lang.get("help-pro-chat", "pro", String.valueOf(plugin.proCostPoints)));
@@ -300,9 +309,9 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
         List<String> suggestions = new ArrayList<>();
         if (args.length == 1) {
             String prefix = args[0].toLowerCase();
-            for (String s : new String[]{"public", "chat", "pro", "buy", "give", "take", "clear", "reload", "help", "session"}) {
+            for (String s : new String[]{"public", "chat", "pro", "buy", "give", "take", "clear", "reload", "help", "session", "stop"}) {
                 if ((s.equals("give") || s.equals("take") || s.equals("reload")) && !isPublicAdmin(sender)) continue;
-                if (s.equals("session") && !privateAccess) continue;
+                if ((s.equals("session") || s.equals("stop")) && !privateAccess) continue;
                 if (s.equals("buy") && (!privateAccess || !economyManager.isPointPurchaseAvailable())) continue;
                 if (s.startsWith(prefix)) suggestions.add(s);
             }

@@ -229,4 +229,28 @@ class BatchFixRegressionTest {
         ChatManager.logCacheUsage(config, null, localize, logs::add);
         assertEquals(4, logs.size());
     }
+
+    @org.junit.jupiter.api.Test void apiBaseUrlAllowsHttpsAndExplicitLoopbackOnly() {
+        for (String url : java.util.List.of("https://example.test", "http://localhost:8080/v1",
+                "http://127.0.0.1", "http://[::1]")) {
+            org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> McAI.validateBaseUrl(url));
+        }
+        for (String url : java.util.List.of("http://example.test", "http://192.168.0.1", "https://user@example.test",
+                "https://example.test?key=secret", "https://example.test#fragment")) {
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> McAI.validateBaseUrl(url));
+        }
+    }
+
+    @org.junit.jupiter.api.Test void thinkingBudgetAcceptsIntegersAndRejectsInvalidTypes() {
+        var yaml = new org.bukkit.configuration.file.YamlConfiguration();
+        org.junit.jupiter.api.Assertions.assertEquals(4096, McAI.readThinkingBudget(yaml));
+        for (Object value : java.util.List.of(1024, "1024")) {
+            yaml.set("thinking.strength.value", value);
+            org.junit.jupiter.api.Assertions.assertEquals(1024, McAI.readThinkingBudget(yaml));
+        }
+        for (Object value : java.util.List.of(true, 1.5, "high", 0, "999999999999999999")) {
+            yaml.set("thinking.strength.value", value);
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> McAI.readThinkingBudget(yaml));
+        }
+    }
 }

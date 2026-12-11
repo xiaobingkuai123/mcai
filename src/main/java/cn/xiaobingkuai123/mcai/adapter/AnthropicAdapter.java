@@ -77,9 +77,8 @@ public class AnthropicAdapter implements ApiAdapter {
         if (systemBlocks.size() > 0) body.add("system", systemBlocks);
         body.addProperty("max_tokens", o.maxTokens()); body.addProperty("stream", o.streaming());
         configureThinking(body, model, o);
-        if (apiVersion.compareTo("2026-10-21") < 0 && !o.thinkingEnabled()
-                && "disabled".equals(body.getAsJsonObject("thinking").get("type").getAsString())
-                && !model.matches("claude-(opus|sonnet)-[45].*") && !model.startsWith("claude-haiku-5-5")) {
+        if (ModelCapabilities.anthropic(model).temperature() && "disabled".equals(
+                body.getAsJsonObject("thinking").get("type").getAsString())) {
             body.addProperty("temperature", o.temperature());
         }
         return HttpRequest.newBuilder().uri(URI.create(ApiUrls.v1(baseUrl, "/messages")))
@@ -89,29 +88,25 @@ public class AnthropicAdapter implements ApiAdapter {
     public static void configureThinking(JsonObject body, String model, ApiRequestOptions o) {
         if ("reasoning".equals(o.display())) throw new IllegalArgumentException("Anthropic does not expose raw reasoning; use summary or none");
         if (!java.util.Set.of("none", "summary").contains(o.display())) throw new IllegalArgumentException("Invalid Anthropic display");
-        String name = model.toLowerCase(java.util.Locale.ROOT);
-        boolean adaptive = name.matches("claude-(opus|sonnet)-4-[678](-[0-9]{8}|-latest)?")
-                || name.matches("claude-(opus|sonnet)-5(-5)?(-[0-9]{8}|-latest)?") || name.matches("claude-haiku-5-5(-[0-9]{8}|-latest)?");
-        boolean legacy = name.matches("claude-(opus|sonnet|haiku)-4(-[15])?(-[0-9]{8})?")
-                || name.matches("claude-3(-[57])?-(opus|sonnet|haiku)(-[0-9]{8}|-latest)?");
-        if (!adaptive && !legacy) throw new IllegalArgumentException("Unknown Anthropic model thinking capabilities: " + model);
-        boolean mandatoryAdaptive = name.matches("claude-(opus|sonnet)-5(-5)?(-[0-9]{8}|-latest)?") || name.matches("claude-haiku-5-5(-[0-9]{8}|-latest)?");
-        boolean sonnet55 = name.matches("claude-sonnet-5-5(-[0-9]{8}|-latest)?");
-        String effort = o.reasoningEffort() == null ? "medium" : o.reasoningEffort();
-        if (!java.util.Set.of("low", "medium", "high").contains(effort))
-            throw new IllegalArgumentException("Unsupported Anthropic effort: " + effort);
-        if (o.thinkingEnabled() && name.startsWith("claude-3") && !name.matches("claude-3-7-sonnet(-[0-9]{8}|-latest)?"))
-            throw new IllegalArgumentException("This Anthropic model does not support extended thinking: " + model);
+        var capabilities = ModelCapabilities.anthropic(model);
+        String effort = ModelCapabilities.normalize(o.reasoningEffort());
+        if (effort.isEmpty()) effort = "medium";
+        if ((o.thinkingEnabled() || capabilities.mandatory()) && !capabilities.efforts().contains(effort)) {
+            throw new IllegalArgumentException("Unsupported Anthropic effort '" + effort + "' for model '" + model + "'");
+        }
+        if (o.thinkingEnabled() && !capabilities.adaptive() && !capabilities.budget()) {
+            throw new IllegalArgumentException("Anthropic model '" + model + "' does not support thinking");
+        }
         JsonObject t = new JsonObject();
-        if (sonnet55 && (!o.thinkingEnabled() || "low".equals(effort))) {
+        if (capabilities.betweenTools() && (!o.thinkingEnabled() || "low".equals(effort))) {
             t.addProperty("type", "between_tools");
             JsonObject output = new JsonObject(); output.addProperty("effort", "low"); body.add("output_config", output);
-        } else if (adaptive && (o.thinkingEnabled() || mandatoryAdaptive)) {
+        } else if (capabilities.adaptive() && (o.thinkingEnabled() || capabilities.mandatory())) {
             t.addProperty("type", "adaptive"); t.addProperty("display", "none".equals(o.display()) ? "omitted" : "summarized");
             JsonObject output = new JsonObject(); output.addProperty("effort", o.thinkingEnabled() ? effort : "low"); body.add("output_config", output);
         } else if (o.thinkingEnabled()) {
-            int budget = Math.min(o.thinkingBudget(), o.maxTokens() - 1);
-            if (budget < 1024) throw new IllegalArgumentException("Anthropic thinking requires budget >= 1024 and max_tokens > budget");
+            int budget = o.thinkingBudget();
+            if (budget < 1024 || budget >= o.maxTokens()) throw new IllegalArgumentException("Anthropic thinking requires budget >= 1024 and max_tokens > budget");
             t.addProperty("type", "enabled"); t.addProperty("budget_tokens", budget);
             t.addProperty("display", "none".equals(o.display()) ? "omitted" : "summarized");
         } else t.addProperty("type", "disabled");

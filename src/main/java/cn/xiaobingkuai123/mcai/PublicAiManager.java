@@ -28,7 +28,7 @@ public final class PublicAiManager {
     private volatile Object activeRequestToken;
     private long sessionId;
     private long databaseSessionId;
-    private record PendingCharge(EconomyManager.Charge charge, int cost) {}
+    private record PendingCharge(EconomyManager.Charge charge, int cost, RequestLifecycle lifecycle) {}
     private final java.util.Map<Object, PendingCharge> pendingRefunds = new java.util.HashMap<>();
     private long decisionId;
     private final Set<UUID> decisionAdmins = ConcurrentHashMap.newKeySet();
@@ -55,8 +55,8 @@ public final class PublicAiManager {
             String strengthType = publicAi.getString("thinking.strength.type", "effort");
             String strengthValue = publicAi.getString("thinking.strength.value", "medium");
             int budget = "budget".equalsIgnoreCase(strengthType)
-                    ? TokenBudget.thinkingTokens(publicAi.getInt("thinking.strength.value", 4096)) : 4096;
-            String effort = "budget".equalsIgnoreCase(strengthType) ? "medium" : strengthValue;
+                    ? McAI.readThinkingBudget(publicAi) : 4096;
+            String effort = "budget".equalsIgnoreCase(strengthType) ? null : strengthValue;
             String display = publicAi.getString("thinking.display", "none").toLowerCase(java.util.Locale.ROOT);
             ChatManager.ApiRequestProfile profile = new ChatManager.ApiRequestProfile(provider,
                     plugin.createAdapter(provider), requiredText(adapter, "api-key"), requiredText(adapter, "base-url"),
@@ -191,7 +191,31 @@ public final class PublicAiManager {
     }
 
     void submit(org.bukkit.entity.Player player, String question) {
-        plugin.schedulerAdapter.runTask(player, () -> submitOnEntity(player, question), null);
+        submit(player, question, null);
+    }
+
+    record ChatPresentation(net.kyori.adventure.text.Component message, io.papermc.paper.chat.ChatRenderer renderer,
+                            Set<net.kyori.adventure.audience.Audience> viewers) {}
+
+    void submit(Player player, String question, ChatPresentation chat) {
+        plugin.schedulerAdapter.runTask(player, () -> submitOnEntity(player, question, chat), null);
+    }
+
+    private void dispatchChat(Player source, ChatPresentation chat, long session) {
+        var displayName = source.displayName();
+        for (var viewer : chat.viewers()) {
+            Runnable deliver = () -> {
+                if (!deliveryValid(session)) return;
+                viewer.sendMessage(chat.renderer().render(source, displayName, chat.message(), viewer));
+            };
+            if (viewer instanceof Player recipient) {
+                plugin.schedulerAdapter.runTask(recipient, () -> {
+                    if (recipient.isOnline()) deliver.run();
+                }, null);
+            } else {
+                plugin.schedulerAdapter.runGlobalTask(deliver);
+            }
+        }
     }
 
     private String checkRequestState() {
@@ -205,10 +229,10 @@ public final class PublicAiManager {
     }
 
     void submit(org.bukkit.command.ConsoleCommandSender console, String question) {
-        plugin.schedulerAdapter.runGlobalTask(() -> submitOnEntity(console, question));
+        plugin.schedulerAdapter.runGlobalTask(() -> submitOnEntity(console, question, null));
     }
 
-    private void submitOnEntity(org.bukkit.command.CommandSender sender, String question) {
+    private void submitOnEntity(org.bukkit.command.CommandSender sender, String question, ChatPresentation chat) {
         org.bukkit.entity.Player player = sender instanceof org.bukkit.entity.Player p ? p : null;
         Settings current = settings;
         if (!initialized || !current.enabled() || stopped) { tell(sender, "public-ai-disabled"); return; }
@@ -230,7 +254,7 @@ public final class PublicAiManager {
                 || profile.apiKey().isBlank() || profile.apiKey().contains("xxx") || profile.model().isBlank()) {
             tell(sender, "public-ai-provider-invalid"); return;
         }
-        Object token = new Object();
+        RequestLifecycle token = new RequestLifecycle();
         long session;
         synchronized (stateLock) {
             rejection = checkRequestState();
@@ -251,11 +275,15 @@ public final class PublicAiManager {
             String context = player == null ? resolveConsoleContext(current.contextTemplate(), name) : resolvePlayerContext(player);
             String prompt = plugin.languageManager.get("public-ai-context", "player", name, "context", context, "question", question);
             EconomyManager.Charge paid = charge;
-            startRequest(token, session, current, player == null ? null : player.getUniqueId(), name, question, prompt, paid,
-                    sender instanceof org.bukkit.command.ConsoleCommandSender console ? console : null);
+            Runnable showQuestion = chat == null || player == null
+                    ? () -> dispatch(new Message("public-ai-question", "player", name, "question", question),
+                            null, null, () -> deliveryValid(session))
+                    : () -> dispatchChat(player, chat, session);
+            startRequest(token, session, current, player == null ? null : player.getUniqueId(), question, prompt, paid,
+                    sender instanceof org.bukkit.command.ConsoleCommandSender console ? console : null, showQuestion);
             charge = null;
         } finally {
-            if (charge != null) plugin.economyManager.refundPoints(charge, current.cost());
+            if (charge != null && token.claimRefund(null)) plugin.economyManager.refundPoints(charge, current.cost());
             // A successfully launched worker owns the token until completion.
             synchronized (stateLock) {
                 if (activeRequestToken == token && !launchedTokens.contains(token)) activeRequestToken = null;
@@ -265,22 +293,22 @@ public final class PublicAiManager {
 
     private final Set<Object> launchedTokens = ConcurrentHashMap.newKeySet();
 
-    private void startRequest(Object token, long session, Settings current, UUID asker, String name,
-            String question, String prompt, EconomyManager.Charge charge,
-            org.bukkit.command.ConsoleCommandSender console) {
+    private void startRequest(RequestLifecycle token, long session, Settings current, UUID asker,
+            String question, String prompt, EconomyManager.Charge charge, org.bukkit.command.ConsoleCommandSender console,
+            Runnable showQuestion) {
         ConversationHistory memory;
         long databaseId;
         synchronized (stateLock) {
             if (!active(token, session)) throw new CancellationException("Stale public request");
             memory = history; databaseId = databaseSessionId; launchedTokens.add(token);
-            if (charge != null) pendingRefunds.put(token, new PendingCharge(charge, current.cost()));
+            if (charge != null) pendingRefunds.put(token, new PendingCharge(charge, current.cost(), token));
         }
-        java.util.function.BooleanSupplier valid = () -> deliveryValid(session);
-        dispatch(new Message("public-ai-question", "player", name, "question", question), null, null, valid);
         PublicStream stream = current.profile().streamingEnabled() ? new PublicStream(current, token, session, asker) : null;
         try {
+            showQuestion.run();
             plugin.schedulerAdapter.runAsync(() -> {
                 boolean success = false;
+                Exception failure = null;
                 ConversationTitleService.Claim title = null;
                 try {
                     var profile = current.profile();
@@ -290,7 +318,7 @@ public final class PublicAiManager {
                     boolean nativeTitleRequested = ref != null && ConversationTitleService.requestsNativeTitle(
                             titleSettings, ref, profile.adapter());
                     ApiAdapter.AdapterResponse response = plugin.chatManager.callApi(profile, memory, prompt,
-                            stream == null ? null : stream::accept, () -> active(token, session), nativeTitleRequested);
+                            stream == null ? null : stream::accept, () -> active(token, session), nativeTitleRequested, token);
                     ChatManager.requireAccepted(response);
                     if (response.completionStatus() == ApiAdapter.CompletionStatus.REFUSED && (response.content() == null || response.content().isBlank()))
                         response = new ApiAdapter.AdapterResponse(ChatManager.visibleContent(response), response.reasoning(), response.cacheUsage(), response.reasoningSignature(), response.contentBlocks(), response.completionStatus(), response.finishReason(), response.tokenUsage(), response.generatedTitle(), response.providerMetadataJson());
@@ -304,6 +332,7 @@ public final class PublicAiManager {
                             question, response.content(), nativeTitleRequested, response.generatedTitle());
                     success = true;
                 } catch (Exception error) {
+                    failure = error;
                     if (stream != null) stream.abort();
                     if (active(token, session)) broadcastToAll(error instanceof ChatManager.ResponseStatusException state
                             ? new Message("api-response-status", "status", state.status.name())
@@ -311,7 +340,7 @@ public final class PublicAiManager {
                 } finally {
                     if (!success) {
                         plugin.titles.finish(title, "");
-                        refundIfPending(token);
+                        refundIfPending(token, failure);
                     }
                     synchronized (stateLock) {
                         if (activeRequestToken == token) activeRequestToken = null;
@@ -321,7 +350,7 @@ public final class PublicAiManager {
             });
         } catch (RuntimeException failure) {
             launchedTokens.remove(token);
-            refundIfPending(token);
+            refundIfPending(token, failure);
             synchronized (stateLock) {
                 if (activeRequestToken == token) activeRequestToken = null;
             }
@@ -349,11 +378,15 @@ public final class PublicAiManager {
         }
         String summary = publicSummary(current, response.reasoning());
         if (stream != null) stream.finish();
-        deliverResult(plugin.schedulerAdapter, () -> deliveryValid(session), console,
-                summary == null || summary.isBlank() || "none".equals(current.display()) ? null : new Message("public-ai-summary", "text", summary),
-                new Message("public-ai-answer", "text", response.content()),
-                message -> dispatch(message, null, null, () -> deliveryValid(session)),
-                message -> message.render(plugin.languageManager, console));
+        var valid = (java.util.function.BooleanSupplier) () -> deliveryValid(session);
+        if (summary != null && !summary.isBlank() && !"none".equals(current.display())) {
+            dispatch(new Message("public-ai-summary", "text", summary), null, null, valid);
+        }
+        var answer = new Message("public-ai-answer", "text", response.content());
+        dispatch(answer, null, null, valid);
+        if (console != null) plugin.schedulerAdapter.runGlobalTask(() -> {
+            if (valid.getAsBoolean()) answer.send(plugin.languageManager, console);
+        });
         if (checkHistoryLimit()) handleHistoryLimit();
     }
 
@@ -502,8 +535,14 @@ public final class PublicAiManager {
     }
 
     private record Message(String key, String... placeholders) {
-        String render(LanguageManager language, CommandSender recipient) {
-            return language.get(recipient, key, placeholders);
+        void send(LanguageManager language, CommandSender recipient) {
+            if ("public-ai-summary".equals(key) || "public-ai-answer".equals(key)) {
+                var lines = DisplayText.lines(placeholders[1], 240);
+                recipient.sendMessage(language.get(recipient, key, "text", lines.getFirst()));
+                for (int i = 1; i < lines.size(); i++) recipient.sendMessage(lines.get(i).isEmpty() ? " " : lines.get(i));
+            } else {
+                recipient.sendMessage(language.get(recipient, key, placeholders));
+            }
         }
     }
 
@@ -545,7 +584,7 @@ public final class PublicAiManager {
                             UUID id = recipient.getUniqueId();
                             for (Delivery delivery : batch) {
                                 if (delivery.valid().getAsBoolean() && (delivery.only() == null || delivery.only().equals(id))
-                                        && !id.equals(delivery.excluded())) recipient.sendMessage(delivery.message().render(plugin.languageManager, recipient));
+                                        && !id.equals(delivery.excluded())) delivery.message().send(plugin.languageManager, recipient);
                             }
                         } finally { completed.run(); }
                     }, completed);
@@ -556,16 +595,7 @@ public final class PublicAiManager {
     }
 
     static List<String> splitCodePoints(String text, int maxCodePoints) {
-        if (text == null || text.isEmpty()) return List.of();
-        int limit = Math.max(1, maxCodePoints);
-        List<String> chunks = new java.util.ArrayList<>();
-        for (int offset = 0; offset < text.length();) {
-            int end = text.offsetByCodePoints(offset,
-                    Math.min(limit, text.codePointCount(offset, text.length())));
-            chunks.add(text.substring(offset, end));
-            offset = end;
-        }
-        return List.copyOf(chunks);
+        return text == null ? List.of() : DisplayText.chunks(text, Math.max(1, maxCodePoints));
     }
 
     /** Separate Adventure bars: never registered in the private activeStreamOutputs map. */
@@ -578,6 +608,8 @@ public final class PublicAiManager {
         private final StringBuilder pendingPreview = new StringBuilder();
         private final int bufferPoints;
         private boolean receivingAnswer;
+        private String previewSegment;
+        private boolean resetPreview;
         private record Preview(String text, boolean answering) {}
         private volatile Preview preview = new Preview("", false);
         private volatile boolean closed;
@@ -593,7 +625,14 @@ public final class PublicAiManager {
                 if (!receivingAnswer) pendingPreview.setLength(0);
                 receivingAnswer = true;
                 pendingPreview.append(delta.content());
-            } else if (!receivingAnswer && delta.reasoning() != null) pendingPreview.append(delta.reasoning());
+            } else if (!receivingAnswer && delta.reasoning() != null && !delta.reasoning().isEmpty()) {
+                if (!java.util.Objects.equals(previewSegment, delta.segmentId())) {
+                    previewSegment = delta.segmentId();
+                    pendingPreview.setLength(0);
+                    resetPreview = true;
+                }
+                pendingPreview.append(delta.reasoning());
+            }
         }
         synchronized boolean readyEarly() {
             return !closed && pendingPreview.codePointCount(0, pendingPreview.length()) >= bufferPoints;
@@ -601,8 +640,9 @@ public final class PublicAiManager {
         private synchronized void publishPreview() {
             if (pendingPreview.isEmpty()) return;
             Preview previous = preview;
-            String value = (receivingAnswer == previous.answering() ? previous.text() : "")
+            String value = (!resetPreview && receivingAnswer == previous.answering() ? previous.text() : "")
                     + org.bukkit.ChatColor.stripColor(pendingPreview.toString()).replaceAll("[\\p{Cc}\\p{Cf}]", " ");
+            resetPreview = false;
             int count = value.codePointCount(0, value.length());
             preview = new Preview(count > 48 ? value.substring(value.offsetByCodePoints(0, count - 48)) : value,
                     receivingAnswer);
@@ -716,16 +756,18 @@ public final class PublicAiManager {
         publicStreams.forEach(PublicStream::abort);
     }
 
-    private void refundIfPending(Object token) {
+    private void refundIfPending(Object token, Exception failure) {
         PendingCharge pending;
         synchronized (stateLock) {
             pending = pendingRefunds.remove(token);
         }
-        if (pending != null) plugin.economyManager.refundPoints(pending.charge(), pending.cost());
+        if (pending != null && pending.lifecycle().claimRefund(failure))
+            plugin.economyManager.refundPoints(pending.charge(), pending.cost());
     }
 
     private List<PendingCharge> invalidateRequests() {
 
+        if (activeRequestToken instanceof RequestLifecycle lifecycle) lifecycle.cancel();
         List<PendingCharge> refunds = List.copyOf(pendingRefunds.values());
         pendingRefunds.clear();
         return refunds;
@@ -733,7 +775,8 @@ public final class PublicAiManager {
 
     private void refundAll(List<PendingCharge> refunds) {
         for (PendingCharge pending : refunds) {
-            plugin.economyManager.refundPoints(pending.charge(), pending.cost());
+            pending.lifecycle().cancel();
+            if (pending.lifecycle().claimRefund(null)) plugin.economyManager.refundPoints(pending.charge(), pending.cost());
         }
     }
 

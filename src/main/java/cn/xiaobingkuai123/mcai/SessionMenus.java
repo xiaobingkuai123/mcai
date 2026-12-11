@@ -206,7 +206,7 @@ final class SessionMenus {
                 String preview = PublicAiManager.splitCodePoints(row.content().replaceAll("\\s+", " "), 60).stream().findFirst().orElse("");
                 previews.add(role + " · " + preview);
                 buttons.add(new Button(SLOTS[i - page * size], user ? Material.PAPER : Material.WRITABLE_BOOK, role,
-                        List.of(preview), () -> message(id, listPage, page, row.content(), 0)));
+                        List.of(preview), () -> openMessage(id, listPage, page, role, row.content())));
             }
             if (page > 0) buttons.add(button(45, Material.ARROW, "gui-session-prev", () -> messages(id, listPage, page - 1)));
             buttons.add(button(49, Material.ARROW, "gui-session-back", () -> detail(id, listPage)));
@@ -214,18 +214,53 @@ final class SessionMenus {
             show(View.MESSAGES, text("gui-session-view-title") + " " + (page + 1), 54, String.join("\n", previews), buttons);
         });
     }
-    private void message(long id, int listPage, int page, String content, int part) {
-        var lines = PublicAiManager.splitCodePoints(content, bedrock ? 500 : 48);
-        int size = bedrock ? 1 : 8;
-        int start = Math.min(lines.size(), part * size);
-        var chunk = lines.subList(start, Math.min(lines.size(), start + size));
-        var buttons = new ArrayList<Button>();
-        if (!bedrock) buttons.add(new Button(13, Material.WRITABLE_BOOK, text("gui-session-view"), chunk, () -> {}));
-        if (part > 0) buttons.add(button(18, Material.ARROW, "gui-session-prev", () -> message(id, listPage, page, content, part - 1)));
-        buttons.add(button(22, Material.ARROW, "gui-session-back", () -> messages(id, listPage, page)));
-        if (start + size < lines.size()) buttons.add(button(26, Material.ARROW, "gui-session-next", () -> message(id, listPage, page, content, part + 1)));
-        show(View.MESSAGES, text("gui-session-view-title"), 27, String.join("\n", chunk), buttons);
+    private void openMessage(long id, int listPage, int page, String role, String content) {
+        if (bedrock) {
+            var parts = DisplayText.chunks(DisplayText.normalize(content), 500);
+            messageForm(id, listPage, page, role, parts.isEmpty() ? List.of("") : parts, 0);
+            return;
+        }
+        var pages = DisplayText.bookPages(content);
+        if (pages.size() <= 100) openBook(role, pages);
+        else bookVolumes(id, listPage, page, role, pages, 0);
     }
+
+    private void messageForm(long id, int listPage, int page, String role, List<String> parts, int part) {
+        var buttons = new ArrayList<Button>();
+        if (part > 0) buttons.add(button(18, Material.ARROW, "gui-session-prev",
+                () -> messageForm(id, listPage, page, role, parts, part - 1)));
+        buttons.add(button(22, Material.ARROW, "gui-session-back", () -> messages(id, listPage, page)));
+        if (part + 1 < parts.size()) buttons.add(button(26, Material.ARROW, "gui-session-next",
+                () -> messageForm(id, listPage, page, role, parts, part + 1)));
+        show(View.MESSAGES, role, 27, parts.get(part), buttons);
+    }
+
+    private void bookVolumes(long id, int listPage, int page, String role, List<String> pages, int volume) {
+        var buttons = new ArrayList<Button>();
+        int first = volume * 100;
+        buttons.add(new Button(13, Material.WRITTEN_BOOK, role + " " + (volume + 1), List.of(),
+                () -> openBook(role, pages.subList(first, Math.min(first + 100, pages.size())))));
+        if (volume > 0) buttons.add(button(18, Material.ARROW, "gui-session-prev",
+                () -> bookVolumes(id, listPage, page, role, pages, volume - 1)));
+        buttons.add(button(22, Material.ARROW, "gui-session-back", () -> messages(id, listPage, page)));
+        if (first + 100 < pages.size()) buttons.add(button(26, Material.ARROW, "gui-session-next",
+                () -> bookVolumes(id, listPage, page, role, pages, volume + 1)));
+        show(View.MESSAGES, role, 27, "", buttons);
+    }
+
+    private void openBook(String role, List<String> pages) {
+        plugin.schedulerAdapter.runTask(player, () -> {
+            if (!allowed() || bedrock) return;
+            var book = new ItemStack(Material.WRITTEN_BOOK);
+            var meta = (org.bukkit.inventory.meta.BookMeta) book.getItemMeta();
+            meta.title(net.kyori.adventure.text.Component.text("McAI"));
+            meta.author(net.kyori.adventure.text.Component.text(role));
+            meta.pages(pages.stream().<net.kyori.adventure.text.Component>map(net.kyori.adventure.text.Component::text).toList());
+            book.setItemMeta(meta);
+            player.openBook(book);
+        }, null);
+    }
+
     void create() { change(null, false, false); }
 
     private static final int COMMAND_PAGE_SIZE = 8;

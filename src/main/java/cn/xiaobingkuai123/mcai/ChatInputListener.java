@@ -8,7 +8,7 @@ public class ChatInputListener implements Listener {
     private final McAI plugin;
     public ChatInputListener(McAI plugin) { this.plugin = plugin; }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlayerChat(AsyncChatEvent event) {
         Player player = event.getPlayer();
         String message = PlainTextComponentSerializer.plainText().serialize(event.message()).trim();
@@ -16,7 +16,8 @@ public class ChatInputListener implements Listener {
             String question = plugin.publicAiManager.parseTrigger(message);
             if (question == null) return;
             event.setCancelled(true);
-            plugin.publicAiManager.submit(player, question);
+            plugin.publicAiManager.submit(player, question, new PublicAiManager.ChatPresentation(
+                    event.message(), event.renderer(), java.util.Set.copyOf(event.viewers())));
             return;
         }
         event.setCancelled(true);

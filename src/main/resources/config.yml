@@ -52,9 +52,16 @@ ai:
           level: "auto"
           # 允许发送 reasoning.summary 参数的完整模型 ID。
           supported-models:
+            - "gpt-6.2-astra"
+            - "gpt-6.2-sol"
+            - "gpt-6.1-terra"
             - "gpt-6.1-sol"
+            - "gpt-6-luna"
+            - "gpt-6-astra"
+            - "gpt-6-sol"
 
     # DeepSeek Chat Completions，通过 thinking.enabled 选择思考模式。
+    # DeepSeek effort: medium/xhigh -> high, minimal -> low. Native: none, low, high, max.
     deepseek:
       # DeepSeek 使用 chat 协议。
       api-type: "chat"
@@ -65,6 +72,7 @@ ai:
       base-url: "https://api.deepseek.com"
 
     # Gemini Developer API，使用原生 GenerateContent。
+    # Gemini 思考等级因模型而异。3.8 和 3.7 Flash 最低为 low，2.5 系列使用 Token 预算。
     gemini:
       # Gemini 使用 generate-content 协议。
       api-type: "generate-content"
@@ -78,6 +86,7 @@ ai:
           enabled: false
 
     # Anthropic Messages API，思考能力取决于模型。
+    # Anthropic 的 xhigh 和 max 仅适用于明确支持的型号。传统 budget 不适用于 adaptive thinking。
     anthropic:
       # Anthropic 使用 messages 协议。
       api-type: "messages"

@@ -9,7 +9,7 @@ libraries: ${mcai.plugin.libraries}
 commands:
   ai:
     description: AI对话
-    usage: "§c/ai help"
+    usage: "§c/ai help | /ai stop"
     aliases: [askai]
 permissions:
   mcai.public.use:

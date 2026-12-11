@@ -9,6 +9,14 @@ import static cn.xiaobingkuai123.mcai.adapter.ApiAdapter.CompletionStatus.*;
 /** Explicit provider terminal states; unknown values remain observable and unsuccessful. */
 public final class CompletionReasons {
     private CompletionReasons() {}
+    public static ApiAdapter.CompletionStatus deepSeek(String reason) {
+        return switch (reason) {
+            case "aborted" -> INCOMPLETE;
+            case "insufficient_system_resource" -> FAILED;
+            default -> chat(reason);
+        };
+    }
+
     public static ApiAdapter.CompletionStatus chat(String reason) {
         return switch(reason) {
             case "stop" -> COMPLETED; case "length" -> INCOMPLETE; case "content_filter" -> BLOCKED;
@@ -25,6 +33,7 @@ public final class CompletionReasons {
     public static ApiAdapter.CompletionStatus gemini(String reason) {
         return switch(reason) {
             case "STOP" -> COMPLETED; case "MAX_TOKENS" -> INCOMPLETE;
+        case "CONTINUATION" -> CONTINUATION;
             case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT" -> BLOCKED;
             default -> UNSUPPORTED;
         };
@@ -70,9 +79,14 @@ public final class CompletionReasons {
 
     public static ApiAdapter.AdapterResponse chatResponse(String text, boolean deepSeek) throws ProtocolException {
         try {
-        JsonObject root=root(text), choice=first(requiredArray(root,"choices")), message=requiredObject(choice,"message");
+        JsonObject root = root(text);
+        if (deepSeek && root.has("error")) {
+            throw new cn.xiaobingkuai123.mcai.AiStreamClient.ProviderProtocolException(
+                    cn.xiaobingkuai123.mcai.ProviderError.parse(root, null));
+        }
+        JsonObject choice=first(requiredArray(root,"choices")), message=requiredObject(choice,"message");
         String reason=requiredString(choice,"finish_reason"), content=optionalString(message,"content"), refusal=optionalString(message,"refusal");
-        var status=chat(reason);
+        var status=deepSeek ? deepSeek(reason) : chat(reason);
         if(!refusal.isBlank()) { content += refusal; if(status == COMPLETED) status=REFUSED; }
         if(!deepSeek && content.isBlank() && status == COMPLETED) throw new ProtocolException("Chat response contains neither content nor refusal");
         String reasoning=optionalString(message,"reasoning_content");

@@ -25,7 +25,12 @@ public class GeminiAdapter implements ApiAdapter {
 
     @Override public HttpRequest buildRequest(String baseUrl, String key, String model,
             List<Message> messages, ApiRequestOptions options) {
-        JsonObject system = null;
+        return buildRequest(baseUrl, key, model, messages, options, null, Duration.ofSeconds(options.timeoutSeconds()));
+    }
+
+    public HttpRequest buildRequest(String baseUrl, String key, String model, List<Message> messages,
+            ApiRequestOptions options, String continuationToken, Duration timeout) {
+        JsonArray systemParts = new JsonArray();
         JsonArray contents = new JsonArray();
         JsonObject previous = null;
         for (Message original : messages) {
@@ -34,8 +39,7 @@ public class GeminiAdapter implements ApiAdapter {
             JsonObject part = new JsonObject();
             part.addProperty("text", message.content());
             if ("system".equals(message.role())) {
-                system = new JsonObject();
-                JsonArray parts = new JsonArray(); parts.add(part); system.add("parts", parts);
+                systemParts.add(part);
                 continue;
             }
             if ("gemini_thought".equals(message.blockType())) part.addProperty("thought", true);
@@ -56,46 +60,45 @@ public class GeminiAdapter implements ApiAdapter {
             }
         }
         JsonObject generation = new JsonObject();
-        generation.addProperty("maxOutputTokens", options.maxTokens());
+        if (continuationToken == null) generation.addProperty("maxOutputTokens", options.maxTokens());
         generation.addProperty("temperature", options.temperature());
         generation.addProperty("topP", options.topP());
         generation.add("thinkingConfig", thinkingConfig(model, options));
         JsonObject body = new JsonObject();
+        if (continuationToken != null) body.addProperty("continuationToken", continuationToken);
         if (options.cachedContent() != null && !options.cachedContent().isBlank()) {
             body.addProperty("cachedContent", options.cachedContent());
             JsonArray current = new JsonArray();
             if (!contents.isEmpty()) current.add(contents.get(contents.size() - 1));
             contents = current;
-        } else if (system != null) body.add("systemInstruction", system);
+        } else if (!systemParts.isEmpty()) {
+            JsonObject system = new JsonObject();
+            system.add("parts", systemParts);
+            body.add("systemInstruction", system);
+        }
         body.add("contents", contents); body.add("generationConfig", generation);
         String url = baseUrl.replaceAll("/$", "") + "/v1beta/models/"
                 + (model.startsWith("models/") ? model.substring(7) : model) + ":generateContent";
         return HttpRequest.newBuilder(URI.create(url)).header("Content-Type", "application/json")
-                .header("x-goog-api-key", key).timeout(Duration.ofSeconds(options.timeoutSeconds()))
+                .header("x-goog-api-key", key).timeout(timeout)
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
     }
 
     static JsonObject thinkingConfig(String model, ApiRequestOptions options) {
         JsonObject config = new JsonObject();
         config.addProperty("includeThoughts", options.includeThoughts());
-        String name = model.toLowerCase(Locale.ROOT).replaceFirst("^models/", "");
-        // Gemini 3 supports levels; budget remains the compatible path for budget models/gateways.
-        // This selects the strength parameter, never whether native thought parts may be displayed.
-        if (name.startsWith("gemini-3")) {
-            String effort = options.reasoningEffort() == null ? "high" : options.reasoningEffort().toLowerCase(Locale.ROOT);
-            boolean flash = name.contains("flash");
-            String level = switch (effort) {
-                case "minimal" -> flash ? "minimal" : "low";
-                case "low" -> "low";
-                case "medium" -> flash ? "medium" : "high";
-                default -> "high";
-            };
-            config.addProperty("thinkingLevel", options.thinkingEnabled() ? level : (flash ? "minimal" : "low"));
+        var capabilities = ModelCapabilities.gemini(model);
+        if (!capabilities.levels().isEmpty()) {
+            String level = options.thinkingEnabled()
+                    ? ModelCapabilities.normalize(options.reasoningEffort()) : capabilities.minimumLevel();
+            if (!capabilities.levels().contains(level)) {
+                throw new IllegalArgumentException("Unsupported thinkingLevel '" + level + "' for Gemini model '"
+                        + model + "'. Supported values: " + capabilities.levels());
+            }
+            config.addProperty("thinkingLevel", level);
         } else {
             int budget = options.thinkingEnabled() ? Math.min(options.maxTokens(), options.thinkingBudget()) : 0;
-            // 2.5 Pro cannot disable thinking or use a budget below 128 tokens.
-            if (name.startsWith("gemini-2.5-pro")) budget = Math.max(128, budget);
-            config.addProperty("thinkingBudget", budget);
+            config.addProperty("thinkingBudget", Math.max(capabilities.minimumBudget(), budget));
         }
         return config;
     }
@@ -140,6 +143,8 @@ public class GeminiAdapter implements ApiAdapter {
             Message part = messagePart(element.getAsJsonObject()); blocks.add(part);
             ("gemini_thought".equals(part.blockType()) ? thoughts : answer).append(part.content());
         }
-        return new AdapterResponse(answer.toString(), thoughts.isEmpty() ? null : thoughts.toString(), CacheUsageParser.parse(root), null, blocks, CompletionReasons.gemini(reason), reason, TokenUsageParser.parse(root), null, ProviderResponseMetadata.encode("gemini", protocolId(), root, null, parts));
+        String continuationToken = nullableText(root, "continuationToken");
+        root.remove("continuationToken");
+        return new AdapterResponse(answer.toString(), thoughts.isEmpty() ? null : thoughts.toString(), CacheUsageParser.parse(root), null, blocks, CompletionReasons.gemini(reason), reason, TokenUsageParser.parse(root), null, ProviderResponseMetadata.encode("gemini", protocolId(), root, null, parts), continuationToken);
     }
 }

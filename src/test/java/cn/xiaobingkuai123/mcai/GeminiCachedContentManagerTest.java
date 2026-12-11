@@ -32,7 +32,7 @@ class GeminiCachedContentManagerTest {
             fail.set(true);assertNull(manager.getOrCreate(url,"key","m",prefix));assertEquals(0,manager.size());
             var adapter=new GeminiAdapter(5);
             var messages=new ArrayList<>(prefix);messages.add(new ApiAdapter.Message("user","new"));
-            String inline=BatchFixRegressionTest.body(adapter.buildRequest(url,"key","m",messages,ApiRequestOptions.defaults(100,5,false)));
+            String inline=BatchFixRegressionTest.body(adapter.buildRequest(url,"key","gemini-2.5-flash",messages,ApiRequestOptions.defaults(100,5,false)));
             assertTrue(inline.contains("prompt"));assertTrue(inline.contains("hello"));assertTrue(inline.contains("world"));assertFalse(inline.contains("cachedContent"));
         } finally {server.stop(0);}
     }

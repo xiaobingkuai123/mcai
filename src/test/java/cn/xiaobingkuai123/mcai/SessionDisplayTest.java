@@ -76,4 +76,16 @@ class SessionDisplayTest {
             assertFalse(JavaMainMenu.isBorderSlot(slot));
         }
     }
+
+    @org.junit.jupiter.api.Test void displayPaginationPreservesUnicodeEmptyLinesAndBookOverflow() {
+        String unicode = "\u4e2d\ud83d\ude00";
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(unicode, "", unicode, ""),
+                DisplayText.lines(unicode + "\r\n\r" + unicode + "\n", 2));
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(""), DisplayText.bookPages(""));
+        String longText = unicode.repeat(10_000);
+        var pages = DisplayText.bookPages(longText);
+        org.junit.jupiter.api.Assertions.assertTrue(pages.size() > 100);
+        org.junit.jupiter.api.Assertions.assertEquals(longText, String.join("", pages).replace("\n", ""));
+        org.junit.jupiter.api.Assertions.assertEquals(longText, String.join("", DisplayText.chunks(longText, 501)));
+    }
 }
