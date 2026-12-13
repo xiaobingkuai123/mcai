@@ -1,0 +1,216 @@
+# --------------------------------
+# McAI Bedrock Form Configuration
+#
+# Form presentation for Bedrock Edition players identified through Floodgate.
+# Form documentation: https://geysermc.org/wiki/geyser/forms/
+#
+# GitHub: https://github.com/xiaobingkuai123/mcai
+# --------------------------------
+# Menu presentation only; prices come from groups.yml and access comes from permissions.yml.
+# Text supports lang:message-key and text:literal. Runtime placeholders work only where the corresponding menu supplies them.
+# Common placeholders: {name}, {description}, {cost}, {thinking}, {display}, {model}, {points}, {session}, {page}, {pages}.
+# Overrides proceed through defaults, menu category, category button, navigation, group, group option, exact menu and exact button.
+# Optional groups.<group-id>.options.<option-id> changes only that option presentation.
+# Use menus.options-<group-id> to override the option menu for a specific group.
+menus:
+  # Main menu buttons; keys in buttons refer to existing actions. Adding presentation entries does not register new commands.
+  main:
+    # Menu title, supporting lang: and text: prefixes.
+    title: lang:bedrock-main-title
+    # Content entries per page; 0 shows all. Navigation is not counted.
+    page-size: 8
+    # Use text for button labels. Optional image example: {type: path, value: textures/items/book_normal.png}.
+    # Image type may be path, url or none; path is a client resource path and url is an image URL.
+    buttons:
+      chat:
+        text: text:AI chat
+        name: text:AI chat
+        image: {type: path, value: textures/items/paper}
+      sessions:
+        image: {type: path, value: textures/items/book_normal}
+      new-session:
+        image: {type: path, value: textures/items/book_writable}
+      buy:
+        image: {type: path, value: textures/items/gold_ingot}
+      server:
+        image: {type: path, value: textures/items/compass}
+    # Show accessible AI groups directly in the main menu.
+    button-order: [chat, sessions, new-session, buy, server]
+    direct-groups: false
+  # AI group list presentation.
+  groups:
+    image: {type: path, value: textures/items/book_normal}
+    title: text:AI groups {page}/{pages}
+    # Content entries per page; 0 shows all. Navigation buttons do not consume content page capacity.
+    page-size: 8
+    lore:
+    - '{description}'
+  # Group option list presentation.
+  options:
+    text: "{name}\nCost: {cost}"
+    image: {type: path, value: textures/items/enchanted_book}
+    # Content entries per page; 0 shows all. Navigation buttons do not consume content page capacity.
+    page-size: 8
+    lore:
+    - '{description}'
+    - 'Cost: {cost}'
+    - 'Thinking: {thinking}'
+    - 'Session: {session}'
+  # Session list presentation.
+  sessions-list:
+    # Content entries per page; 0 shows all. Navigation buttons do not consume content page capacity.
+    page-size: 8
+    buttons: {}
+  # Session details presentation.
+  sessions-detail:
+    # Content entries per page; 0 shows all. Navigation buttons do not consume content page capacity.
+    page-size: 8
+    buttons: {}
+  # Session messages presentation.
+  sessions-messages:
+    # Content entries per page; 0 shows all. Navigation buttons do not consume content page capacity.
+    page-size: 8
+    buttons: {}
+  # Other sessions presentation.
+  sessions-other:
+    # Content entries per page; 0 shows all. Navigation buttons do not consume content page capacity.
+    page-size: 8
+    buttons: {}
+  # Public AI actions presentation.
+  public-decision:
+    # Content entries per page; 0 shows all. Navigation buttons do not consume content page capacity.
+    page-size: 8
+    buttons: {}
+  # Clear confirmation presentation.
+  clear-confirm:
+    # Content entries per page; 0 shows all. Navigation buttons do not consume content page capacity.
+    page-size: 8
+    buttons: {}
+  # Round limit prompt presentation.
+  round-limit:
+    # Content entries per page; 0 shows all. Navigation buttons do not consume content page capacity.
+    page-size: 8
+    buttons: {}
+  # Point purchase presentation.
+  purchase:
+    # Content entries per page; 0 shows all. Navigation buttons do not consume content page capacity.
+    page-size: 8
+    buttons: {}
+  # Purchase confirmation presentation.
+  purchase-confirm:
+    # Content entries per page; 0 shows all. Navigation buttons do not consume content page capacity.
+    page-size: 8
+    buttons: {}
+# Private chat input form; title, label and placeholder control its title, field label and input hint.
+  sessions-server:
+    page-size: 8
+    buttons: {}
+  sessions-delete-confirm:
+    page-size: 8
+    buttons: {}
+  sessions-clear-confirm:
+    page-size: 8
+    buttons: {}
+  sessions-message-part:
+    page-size: 8
+    buttons: {}
+  sessions-book-volumes:
+    page-size: 8
+    buttons: {}
+
+input:
+  title: lang:bedrock-chat-title
+  label: lang:bedrock-chat-input
+  placeholder: lang:bedrock-chat-placeholder
+# Navigation presentation overrides for previous, next, back and close.
+
+navigation:
+  previous:
+    image: {type: path, value: textures/items/arrow}
+    text: lang:gui-session-prev
+  next:
+    image: {type: path, value: textures/items/arrow}
+    text: lang:gui-session-next
+  back:
+    image: {type: path, value: textures/items/arrow}
+    text: lang:gui-session-back
+  close:
+    text: text:Close
+    image:
+      type: none
+      value: ''
+# Default menu presentation and click sounds. Local values override defaults; maps merge recursively and lists replace.
+defaults:
+  empty-text: lang:gui-session-empty
+  # Click sound supports enabled, sound, volume and pitch; enabled: false disables it. Global sound switches and multipliers in config.yml still apply.
+  click-sound:
+    enabled: true
+    sound: UI_BUTTON_CLICK
+    volume: 0.4
+    pitch: 1.2
+# Purchase quantity input form; plan purchase ranges and daily limits still apply.
+purchase-input:
+  title: lang:bedrock-buy-title
+  label: lang:bedrock-buy-input
+  placeholder: lang:bedrock-buy-placeholder
+
+# Default action styles; menu and button overrides take precedence.
+buttons:
+  session-entry:
+    image: {type: path, value: textures/items/book_normal}
+  information:
+    image: {type: path, value: textures/items/book_normal}
+  user-message:
+    image: {type: path, value: textures/items/paper}
+  assistant-message:
+    image: {type: path, value: textures/items/book_writable}
+  gui-session-continue:
+    image: {type: path, value: textures/blocks/wool_colored_lime}
+  gui-session-view:
+    image: {type: path, value: textures/items/book_normal}
+  gui-session-rename:
+    image: {type: path, value: textures/items/name_tag}
+  gui-session-delete:
+    image: {type: path, value: textures/blocks/barrier}
+  gui-session-clear-all:
+    image: {type: path, value: textures/blocks/tnt_side}
+  gui-new-session-btn:
+    image: {type: path, value: textures/items/book_writable}
+  gui-session-public-ai:
+    image: {type: path, value: textures/blocks/beacon}
+  gui-session-console:
+    image: {type: path, value: textures/blocks/command_block_front}
+  clear-confirm-yes:
+    image: {type: path, value: textures/blocks/wool_colored_lime}
+  clear-confirm-no:
+    image: {type: path, value: textures/blocks/wool_colored_red}
+  confirm:
+    image: {type: path, value: textures/blocks/wool_colored_lime}
+  cancel:
+    image: {type: path, value: textures/blocks/wool_colored_red}
+  balance:
+    image: {type: path, value: textures/items/gold_ingot}
+  custom:
+    image: {type: path, value: textures/items/name_tag}
+  new:
+    image: {type: path, value: textures/items/book_writable}
+  quantity-1:
+    image: {type: path, value: textures/items/gold_nugget}
+  quantity-5:
+    image: {type: path, value: textures/items/gold_nugget}
+  quantity-10:
+    image: {type: path, value: textures/items/gold_nugget}
+  quantity-20:
+    image: {type: path, value: textures/items/gold_nugget}
+  quantity-100:
+    image: {type: path, value: textures/items/gold_nugget}
+
+rename-input:
+  title: lang:gui-session-rename
+  label: lang:gui-session-rename-input
+  placeholder: 'text:'
+
+# Precedence: defaults, menu category, exact menu, global action, navigation/group/option, category button, exact button.
+# button-order is a unique list of stable action IDs; unlisted visible actions retain their relative order.
+# Empty state text uses empty-text. Java decoration fills unused border slots; it has no business action.
+# Fixed content slots are not supported; Java content rows and navigation are centered automatically.

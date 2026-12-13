@@ -23,6 +23,24 @@ class ConversationRepositoryTest {
                 id -> java.util.concurrent.CompletableFuture.completedFuture(limits.applyAsInt(id)));
     }
 
+    @Test void auditSharesRoundTransactionAndPreservesExistingMessages(@org.junit.jupiter.api.io.TempDir java.nio.file.Path folder) throws Exception {
+        var owner=ConversationOwner.console();var file=folder.resolve("sessions.db");
+        try(var db=new ConversationRepository(file.toFile(),5000,100)) {
+            long id=db.getActiveConversation(owner).join().id();
+            var rows=java.util.List.of(new ConversationHistory.Message("user","old",1),new ConversationHistory.Message("assistant","answer",2));
+            db.appendRound(owner,id,rows,"connection","model").join();
+            var audit=new ConversationRepository.Audit("group","option","connection","chat","model",7,3,2,"{\"reasoning_effort\":\"high\"}");
+            db.appendRound(owner,id,rows,"connection","model",()->true,audit).join();
+            assertEquals(4,db.loadMessages(owner,id).join().size());
+            try(var connection=java.sql.DriverManager.getConnection("jdbc:sqlite:"+file);var statement=connection.createStatement();var result=statement.executeQuery("SELECT * FROM round_audits")) {
+                assertTrue(result.next());assertEquals(id,result.getLong("conversation_id"));
+                assertEquals(3,result.getLong("first_sequence"));assertEquals(4,result.getLong("last_sequence"));
+                assertEquals(7,result.getLong("config_version"));assertEquals(2,result.getInt("charged_points"));assertFalse(result.next());
+            }
+        }
+        try(var reopened=new ConversationRepository(file.toFile(),5000,100)) {assertEquals(4,reopened.loadActiveSession(owner).join().messages().size());}
+    }
+
     @Test void independentNumbersAndOwnerIsolation() {
         try (var db = repository(100, uuid -> 2)) {
             var first = db.getActiveConversation(player).join();

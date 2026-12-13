@@ -1,0 +1,208 @@
+# --------------------------------
+# McAI Java 版菜单配置
+#
+# Java 版玩家使用的箱子菜单布局和显示。
+#
+# 项目：https://github.com/xiaobingkuai123/mcai
+# --------------------------------
+# 所有菜单的默认显示和点击音配置。局部配置覆盖默认值，映射递归合并，列表整体替换。
+defaults:
+  # 装饰只填充未使用的边框槽位，内容和导航优先。
+  decoration:
+    enabled: true
+    material: GRAY_STAINED_GLASS_PANE
+    name: 'text: '
+  empty-text: lang:gui-session-empty
+  # 最少箱子行数。范围为 2～6，且不大于 max-rows。
+  min-rows: 3
+  # 最多箱子行数，范围为 3～6；上下边框和导航占两行，每个内容行最多 7 项。
+  max-rows: 6
+  # 默认 Bukkit Material。按钮还可覆盖 name、lore、amount、custom-model-data 和 glow。
+  # lore 为文本列表，含换行的 {description} 会展开为多行。
+  material: PAPER
+  # 点击音支持 enabled、sound、volume、pitch；enabled: false 关闭，仍受 config.yml 的音效总开关和乘数控制。
+  click-sound:
+    enabled: true
+    sound: UI_BUTTON_CLICK
+    volume: 0.4
+    pitch: 1.2
+# 菜单显示配置；不会更改 groups.yml 的费用或 permissions.yml 的访问规则。
+# 文本支持 lang:消息键 和 text:字面文本；运行时占位符仅在对应菜单提供时可用。
+# 常用占位符：{name}、{description}、{cost}、{thinking}、{display}、{model}、{points}、{session}、{page}、{pages}。
+# 覆盖从默认值、菜单类别、类别按钮、导航项、组、组选项到指定菜单及其按钮，后者优先。
+# 可选 groups.<组ID>.options.<选项ID> 仅覆盖该选项的显示。
+# options-<组ID> 可在 menus 下覆盖指定组的选项菜单。
+menus:
+  # 主菜单按钮；buttons 中的键对应现有操作，添加显示项不会注册新命令。
+  main:
+    # 菜单标题，支持 lang: 和 text: 前缀。
+    title: lang:gui-main-title
+    page-size: 28
+    buttons:
+      chat:
+        text: lang:gui-normal-btn
+        name: lang:gui-normal-btn
+        material: PAPER
+      sessions:
+        material: BOOK
+      new-session:
+        material: WRITABLE_BOOK
+      buy:
+        material: GOLD_INGOT
+      server:
+        material: COMPASS
+    # 主菜单是否直接列出可访问的 AI 组。
+    button-order: [chat, sessions, new-session, buy, server]
+    direct-groups: false
+  # AI 组列表的显示设置。
+  groups:
+    material: BOOK
+    title: text:AI 组 {page}/{pages}
+    # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
+    page-size: 28
+    lore:
+    - '{description}'
+  # 组选项列表的显示设置。
+  options:
+    material: ENCHANTED_BOOK
+    # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
+    page-size: 28
+    lore:
+    - '{description}'
+    - '费用：{cost}'
+    - '思考：{thinking}'
+    - '会话：{session}'
+  # 会话列表的显示设置。
+  sessions-list:
+    # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
+    page-size: 28
+    buttons: {}
+  # 会话详情的显示设置。
+  sessions-detail:
+    # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
+    page-size: 28
+    buttons: {}
+  # 会话消息的显示设置。
+  sessions-messages:
+    # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
+    page-size: 28
+    buttons: {}
+  # 其他会话的显示设置。
+  sessions-other:
+    # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
+    page-size: 28
+    buttons: {}
+  # 公共 AI 操作的显示设置。
+  public-decision:
+    # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
+    page-size: 28
+    buttons: {}
+  # 清空确认的显示设置。
+  clear-confirm:
+    # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
+    page-size: 28
+    buttons: {}
+  # 轮数上限提示的显示设置。
+  round-limit:
+    # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
+    page-size: 28
+    buttons: {}
+  # 积分购买的显示设置。
+  purchase:
+    # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
+    page-size: 28
+    buttons: {}
+  # 购买确认的显示设置。
+  purchase-confirm:
+    # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
+    page-size: 28
+    buttons: {}
+# 分页与返回按钮显示，可通过 previous、next、back、close 覆盖相应按钮。
+  sessions-server:
+    page-size: 28
+    buttons: {}
+  sessions-delete-confirm:
+    page-size: 28
+    buttons: {}
+  sessions-clear-confirm:
+    page-size: 28
+    buttons: {}
+  sessions-message-part:
+    page-size: 28
+    buttons: {}
+  sessions-book-volumes:
+    page-size: 28
+    buttons: {}
+
+navigation:
+  previous:
+    material: ARROW
+    text: lang:gui-session-prev
+  next:
+    material: ARROW
+    text: lang:gui-session-next
+  back:
+    material: ARROW
+    text: lang:gui-session-back
+  close:
+    text: text:关闭
+    material: BARRIER
+    image:
+      type: none
+      value: ''
+
+# 默认动作外观；菜单和按钮配置优先。
+buttons:
+  session-entry:
+    material: BOOK
+  information:
+    material: KNOWLEDGE_BOOK
+  user-message:
+    material: PAPER
+  assistant-message:
+    material: WRITABLE_BOOK
+  gui-session-continue:
+    material: LIME_WOOL
+  gui-session-view:
+    material: BOOK
+  gui-session-rename:
+    material: NAME_TAG
+  gui-session-delete:
+    material: BARRIER
+  gui-session-clear-all:
+    material: TNT
+  gui-new-session-btn:
+    material: WRITABLE_BOOK
+  gui-session-public-ai:
+    material: BEACON
+  gui-session-console:
+    material: COMMAND_BLOCK
+  clear-confirm-yes:
+    material: LIME_WOOL
+  clear-confirm-no:
+    material: RED_WOOL
+  confirm:
+    material: LIME_WOOL
+  cancel:
+    material: RED_WOOL
+  balance:
+    material: GOLD_INGOT
+  custom:
+    material: NAME_TAG
+  new:
+    material: WRITABLE_BOOK
+  quantity-1:
+    material: GOLD_NUGGET
+  quantity-5:
+    material: GOLD_NUGGET
+  quantity-10:
+    material: GOLD_NUGGET
+  quantity-20:
+    material: GOLD_NUGGET
+  quantity-100:
+    material: GOLD_NUGGET
+
+# 覆盖优先级：默认、菜单类别、指定菜单、全局动作、导航/组/选项、类别按钮、指定按钮。
+# button-order 为不重复的稳定动作 ID 列表；未列出的可见动作保持原始相对顺序。
+# empty-text 设置空状态；Java decoration 填充未使用的边框，不绑定业务动作。
+# 不支持固定内容槽位；Java 内容逐行居中，底部导航自动对称分布。

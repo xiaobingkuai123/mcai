@@ -13,7 +13,7 @@ $text = @{
         Navigation = '↑ / ↓ 选择 · Enter 确认 · Q 退出'
         BackHint = ' · B 返回'
         LanguageLabel = '注释语言'
-        MissingConfig = '找不到所选的 config.yml。'
+        MissingConfig = '找不到所选的五份业务配置文件（config.yml、groups.yml、permissions.yml、gui/java.yml、gui/bedrock.yml）。'
         MissingMaven = '找不到 Maven（mvn），请确认它已加入 PATH。'
         Building = '正在编译 McAI'
         BuildSuccess = '编译成功。插件 JAR：{0}'
@@ -31,7 +31,7 @@ $text = @{
         Navigation = '↑ / ↓ Select · Enter Confirm · Q Quit'
         BackHint = ' · B Back'
         LanguageLabel = 'Comment language'
-        MissingConfig = 'Selected config.yml was not found.'
+        MissingConfig = 'One or more selected business configuration files were not found (config.yml, groups.yml, permissions.yml, gui/java.yml, gui/bedrock.yml).'
         MissingMaven = 'Maven (mvn) was not found on PATH.'
         Building = 'Building McAI'
         BuildSuccess = 'Build succeeded. Plugin JAR: {0}'
@@ -120,8 +120,11 @@ $buildLog = $null
 $artifact = $null
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    if (!(Test-Path -LiteralPath "$configDir/config.yml" -PathType Leaf)) {
+    $requiredConfigs = @('config.yml', 'groups.yml', 'permissions.yml', 'gui/java.yml', 'gui/bedrock.yml')
+    $missingConfigs = @($requiredConfigs | Where-Object { !(Test-Path -LiteralPath (Join-Path $configDir $_) -PathType Leaf) })
+    if ($missingConfigs.Count -gt 0) {
         [Console]::Error.WriteLine($ui.MissingConfig)
+        [Console]::Error.WriteLine(('Missing: ' + ($missingConfigs -join ', ')))
     } elseif (!(Get-Command mvn -ErrorAction SilentlyContinue)) {
         [Console]::Error.WriteLine($ui.MissingMaven)
     } else {

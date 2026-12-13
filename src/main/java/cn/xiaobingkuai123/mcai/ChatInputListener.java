@@ -37,9 +37,10 @@ public class ChatInputListener implements Listener {
                     || message.equalsIgnoreCase("cancel")
                     || message.equals("取消")) {
                 plugin.selectedChatMode.remove(player.getUniqueId());
-                plugin.isProMode.remove(player.getUniqueId());
-                player.sendMessage(plugin.languageManager.get(player, "prefix")
-                        + plugin.languageManager.get(player, "buy".equals(inputType)
+                plugin.inputVersions.remove(player.getUniqueId());
+
+                player.sendMessage(plugin.languages().get(player, "prefix")
+                        + plugin.languages().get(player, "buy".equals(inputType)
                         ? "buy-input-cancelled" : "chat-input-cancelled"));
                 return;
             }
@@ -50,10 +51,13 @@ public class ChatInputListener implements Listener {
             }
             if (!"chat".equals(inputType) || message.isBlank()) return;
             if (!player.hasPermission("mcai.use")) {
-                player.sendMessage(plugin.languageManager.get(player, "no-permission"));
+                player.sendMessage(plugin.languages().get(player, "no-permission"));
                 return;
             }
-            String mode = plugin.selectedChatMode.getOrDefault(player.getUniqueId(), "normal");
+            String mode = plugin.selectedChatMode.remove(player.getUniqueId());
+            Long version=plugin.inputVersions.remove(player.getUniqueId());
+            if(version==null||version!=plugin.runtime.version) {player.sendMessage(plugin.languages().get(player,"configuration-changed"));return;}
+            if(mode==null) {player.sendMessage(plugin.languages().get(player,"invalid-command"));return;}
             plugin.chatManager.askPlayer(player, message, mode);
         });
     }

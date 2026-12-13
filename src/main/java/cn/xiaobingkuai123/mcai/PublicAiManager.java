@@ -49,27 +49,15 @@ public final class PublicAiManager {
         static Settings read(McAI plugin) {
             ConfigurationSection c = plugin.getConfig();
             ConfigurationSection publicAi = required(c, "ai.public");
-            String provider = requiredText(publicAi, "provider");
-            ConfigurationSection adapter = required(c, "ai.adapters." + provider);
-            boolean thinking = publicAi.getBoolean("thinking.enabled", false);
-            String strengthType = publicAi.getString("thinking.strength.type", "effort");
-            String strengthValue = publicAi.getString("thinking.strength.value", "medium");
-            int budget = "budget".equalsIgnoreCase(strengthType)
-                    ? McAI.readThinkingBudget(publicAi) : 4096;
-            String effort = "budget".equalsIgnoreCase(strengthType) ? null : strengthValue;
-            String display = publicAi.getString("thinking.display", "none").toLowerCase(java.util.Locale.ROOT);
-            ChatManager.ApiRequestProfile profile = new ChatManager.ApiRequestProfile(provider,
-                    plugin.createAdapter(provider), requiredText(adapter, "api-key"), requiredText(adapter, "base-url"),
-                    requiredText(publicAi, "model"), TokenBudget.outputTokens(publicAi.getInt("output.max-tokens", thinking ? 32768 : 4096)),
-                    publicAi.getString("prompt.system", ""), thinking, strengthType, thinking ? budget : 0,
-                    thinking ? effort : strengthValue, c.getDouble("ai.adapters.request.temperature", 0.7),
-                    c.getDouble("ai.adapters.request.top-p", 1.0), c.getInt("ai.adapters.request.timeout-seconds", 120),
-                    c.getInt("ai.adapters.request.max-retries", 1),
-                    c.getBoolean("ai.adapters.request.streaming", true) && publicAi.getBoolean("streaming.enabled", true),
-                    c.getBoolean("ai.adapters.gemini.generate-content.cached-content.enabled", false),
-                    thinking && "summary".equals(display), display);
-            if (!Set.of("none", "summary", "reasoning").contains(display)) throw new IllegalArgumentException("Invalid public thinking display");
-            McAI.validateRequest(profile.adapter(), profile.apiKey(), profile.baseUrl(), profile.model(), profile.maxTokens(), thinking, budget, effort, display);
+            String provider=requiredText(publicAi,"adapter");
+            ConfigurationSection adapter=required(c,"ai.adapters."+provider);
+            String display=publicAi.getString("thinking-display","none");
+            if (!Set.of("none", "summary", "reasoning").contains(display)) throw new IllegalArgumentException("config.yml:ai.public.thinking-display: invalid display");
+            if (publicAi.contains("parameters") && !publicAi.isConfigurationSection("parameters")) throw new IllegalArgumentException("config.yml:ai.public.parameters: expected YAML mapping");
+            var params=publicAi.getConfigurationSection("parameters");
+            String nativeJson=params==null?"{}":RuntimeConfiguration.json(params).toString();
+            cn.xiaobingkuai123.mcai.adapter.NativeParameters.validate(adapter.getString("api-type"),RuntimeConfiguration.provider(provider,adapter.getString("provider")),com.google.gson.JsonParser.parseString(nativeJson).getAsJsonObject(),publicAi.getString("thinking-state","provider-default"),"config.yml:ai.public.parameters",publicAi.isConfigurationSection("thinking-control")?RuntimeConfiguration.json(publicAi.getConfigurationSection("thinking-control")).getAsJsonObject():null);
+            ChatManager.ApiRequestProfile profile=new ChatManager.ApiRequestProfile(provider,plugin.createAdapter(provider),adapter.getString("api-key",""),requiredText(adapter,"base-url"),requiredText(publicAi,"model"),32768,publicAi.getString("prompt.system",""),!"disabled".equals(publicAi.getString("thinking-state")),"native",0,null,0.7,1,c.getInt("ai.request.timeout-seconds",120),c.getInt("ai.request.max-retries",1),c.getBoolean("ai.request.streaming",true)&&publicAi.getBoolean("streaming.enabled",true),adapter.getBoolean("generate-content.cached-content.enabled",false),"summary".equals(display),display,nativeJson,new RuntimeConfiguration.Connection(provider,RuntimeConfiguration.provider(provider,adapter.getString("provider")),adapter.getString("api-type"),adapter.getString("api-key",""),adapter.getString("base-url"),adapter.getString("api-version","2023-06-01"),readHeaders(adapter),adapter.getString("authentication","default")));
             return new Settings(publicAi.getBoolean("enabled", true), publicAi.getString("trigger", "AI"),
                     Math.max(0, publicAi.getInt("cost-points", 1)), publicAi.getString("context.player-template", "{player}"),
                     "accumulate".equalsIgnoreCase(c.getString("ai.sessions.context.mode", "sliding"))
@@ -80,6 +68,9 @@ public final class PublicAiManager {
                     StreamFlushPolicy.positiveBufferPoints(publicAi, "streaming.buffer-code-points", 96),
                     readFlushTicks(publicAi), profile,
                     display);
+        }
+        private static java.util.Map<String,String> readHeaders(ConfigurationSection adapter) {
+            var headers=new java.util.LinkedHashMap<String,String>();var section=adapter.getConfigurationSection("headers");if(section!=null)for(String key:section.getKeys(false))headers.put(key,section.getString(key));return java.util.Map.copyOf(headers);
         }
         static long readFlushTicks(ConfigurationSection publicAi) {
             return Math.max(1, publicAi.getLong("streaming.flush-interval-ticks", 4));
@@ -146,7 +137,8 @@ public final class PublicAiManager {
     }
 
     String parseTrigger(String message) {
-        return parseTrigger(settings.trigger(), message);
+        var current=plugin.runtime!=null&&plugin.runtime.publicSettings!=null?plugin.runtime.publicSettings:settings;
+        return parseTrigger(current.trigger(), message);
     }
 
     static String parseTrigger(String trigger, String message) {
@@ -163,9 +155,25 @@ public final class PublicAiManager {
                 || name.codePoints().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c))) {
             throw new IllegalArgumentException("Invalid public trigger");
         }
-        plugin.getConfig().set("ai.public.trigger", name);
-        plugin.saveConfig();
-        reloadConfiguration();
+        String trigger=name;
+        plugin.schedulerAdapter.runAsync(()->{
+            if(!plugin.isReloading.compareAndSet(false,true))return;
+            try {
+                var candidate=RuntimeConfiguration.load(plugin.getDataFolder(),"config.yml");
+                candidate.set("ai.public.trigger",trigger);
+                var next=plugin.prepareConfigurationCandidate(candidate);
+                var destination=plugin.getDataFolder().toPath().resolve("config.yml");
+                var temporary=java.nio.file.Files.createTempFile(plugin.getDataFolder().toPath(),"mcai-config-",".tmp");
+                try {
+                    java.nio.file.Files.writeString(temporary,candidate.saveToString(),java.nio.charset.StandardCharsets.UTF_8);
+                    try {java.nio.file.Files.move(temporary,destination,java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);}
+                    catch(java.nio.file.AtomicMoveNotSupportedException unsupported){java.nio.file.Files.move(temporary,destination,java.nio.file.StandardCopyOption.REPLACE_EXISTING);}
+                    plugin.publishConfiguration(next);
+                } catch(Exception failure){next.cache.close();throw failure;}
+                finally{java.nio.file.Files.deleteIfExists(temporary);}
+            } catch(Exception failure){plugin.getLogger().warning("Unable to update public trigger: "+failure.getClass().getSimpleName());}
+            finally{plugin.isReloading.set(false);}
+        });
     }
 
     static String sanitizeContext(String text) {
@@ -180,8 +188,9 @@ public final class PublicAiManager {
         return sanitizeContext(template.replace("{player}", localizedName));
     }
 
-    String resolvePlayerContext(org.bukkit.entity.Player player) {
-        String text = settings.contextTemplate().replace("{player}", player.getName());
+    String resolvePlayerContext(org.bukkit.entity.Player player) {return resolvePlayerContext(player,settings);}
+    private String resolvePlayerContext(org.bukkit.entity.Player player,Settings accepted) {
+        String text = accepted.contextTemplate().replace("{player}", player.getName());
         try {
             if (placeholderAvailable && placeholderMethod != null) {
                 text = (String) placeholderMethod.invoke(null, player, text);
@@ -234,53 +243,56 @@ public final class PublicAiManager {
 
     private void submitOnEntity(org.bukkit.command.CommandSender sender, String question, ChatPresentation chat) {
         org.bukkit.entity.Player player = sender instanceof org.bukkit.entity.Player p ? p : null;
-        Settings current = settings;
+        var generation=plugin.runtime;
+        var acceptedConfig=generation!=null&&generation.configuration()!=null?generation.configuration():plugin.getConfig();
+        var acceptedPlan=player==null?null:generation.plan(player::hasPermission);
+        var acceptedLanguage=generation!=null&&generation.languages!=null?generation.languages:plugin.languages();
+        Settings current = generation!=null&&generation.publicSettings!=null?generation.publicSettings:settings;
         if (!initialized || !current.enabled() || stopped) { tell(sender, "public-ai-disabled"); return; }
-        if (player != null && (!player.hasPermission("mcai.use") || !player.hasPermission("mcai.public.use"))) {
+        if (player != null && (!player.hasPermission("mcai.use") || !player.hasPermission("mcai.public.use") || !acceptedPlan.values().getBoolean("access.public",true))) {
             tell(sender, "no-permission"); return;
         }
         String rejection;
         synchronized (stateLock) { rejection = checkRequestState(); }
         if (rejection != null) { tell(sender, rejection); return; }
-        if (checkHistoryLimit()) { tell(sender, "public-ai-history-full"); handleHistoryLimit(); return; }
+
         if (question.isBlank()) { tell(sender, "public-ai-usage"); return; }
-        int limit = player == null ? 0 : plugin.economyManager.getGroupConfig(player).maxQuestionLength;
+        int limit = player == null ? 0 : EconomyManager.groupConfig(acceptedPlan).maxQuestionLength;
         if (limit > 0 && question.length() > limit) {
             sender.sendMessage(plugin.languageManager.get(sender, "question-too-long", "limit", String.valueOf(limit))); return;
         }
         var profile = current.profile();
-        if (plugin.getConfig().getConfigurationSection("ai.adapters." + profile.providerName()) == null
-                || !Set.of("openai", "anthropic", "deepseek", "gemini").contains(profile.providerName().toLowerCase(java.util.Locale.ROOT))
-                || profile.apiKey().isBlank() || profile.apiKey().contains("xxx") || profile.model().isBlank()) {
+        if (acceptedConfig.getConfigurationSection("ai.adapters." + profile.providerName()) == null
+                || profile.apiKey().contains("xxx") || profile.model().isBlank()) {
             tell(sender, "public-ai-provider-invalid"); return;
         }
         RequestLifecycle token = new RequestLifecycle();
         long session;
         synchronized (stateLock) {
             rejection = checkRequestState();
-            if (rejection == null && current != settings) rejection = "public-ai-busy";
-            if (rejection == null && history.capped() && current.mode() == ConversationHistory.Mode.ACCUMULATE) rejection = "public-ai-history-full";
-            if (rejection == null) activeRequestToken = token;
+
+
+            if (rejection == null) {history.reconfigure(current.mode(),current.maxRounds());settings=current;activeRequestToken = token;}
             session = sessionId;
         }
         if (rejection != null) { tell(sender, rejection); return; }
         EconomyManager.Charge charge = null;
         try {
-            if (player != null && !plugin.economyManager.checkRateLimit(player)) { tell(sender, "rate-limited"); return; }
+            if (player != null && acceptedConfig.getBoolean("rate-limit.enabled",true)&&!plugin.rateLimiter.acquire(player.getUniqueId(),acceptedPlan.values().getInt("request.per-minute",3))) { tell(sender, "rate-limited"); return; }
             if (player != null) {
-                charge = plugin.economyManager.consumePoints(player, current.cost());
+                charge = plugin.economyManager.consumePoints(player,current.cost(),EconomyManager.groupConfig(acceptedPlan),acceptedConfig.getBoolean("daily-limit.enabled",true));
                 if (charge == null) { tell(sender, "public-ai-insufficient-points"); return; }
             }
-            String name = player == null ? plugin.languageManager.get("console-name") : player.getName();
-            String context = player == null ? resolveConsoleContext(current.contextTemplate(), name) : resolvePlayerContext(player);
-            String prompt = plugin.languageManager.get("public-ai-context", "player", name, "context", context, "question", question);
+            String name = player == null ? acceptedLanguage.get("console-name") : player.getName();
+            String context = player == null ? resolveConsoleContext(current.contextTemplate(), name) : resolvePlayerContext(player,current);
+            String prompt = acceptedLanguage.get("public-ai-context", "player", name, "context", context, "question", question);
             EconomyManager.Charge paid = charge;
             Runnable showQuestion = chat == null || player == null
                     ? () -> dispatch(new Message("public-ai-question", "player", name, "question", question),
                             null, null, () -> deliveryValid(session))
                     : () -> dispatchChat(player, chat, session);
             startRequest(token, session, current, player == null ? null : player.getUniqueId(), question, prompt, paid,
-                    sender instanceof org.bukkit.command.ConsoleCommandSender console ? console : null, showQuestion);
+                    sender instanceof org.bukkit.command.ConsoleCommandSender console ? console : null, showQuestion,generation);
             charge = null;
         } finally {
             if (charge != null && token.claimRefund(null)) plugin.economyManager.refundPoints(charge, current.cost());
@@ -291,11 +303,17 @@ public final class PublicAiManager {
         }
     }
 
+    private final java.util.Map<Object,LanguageManager> requestLanguages=new ConcurrentHashMap<>();
+    private final java.util.Map<Object,Long> requestVersions=new ConcurrentHashMap<>();
     private final Set<Object> launchedTokens = ConcurrentHashMap.newKeySet();
 
     private void startRequest(RequestLifecycle token, long session, Settings current, UUID asker,
             String question, String prompt, EconomyManager.Charge charge, org.bukkit.command.ConsoleCommandSender console,
-            Runnable showQuestion) {
+            Runnable showQuestion,RuntimeConfiguration acceptedGeneration) {
+        requestVersions.put(token,acceptedGeneration==null?0:acceptedGeneration.version);
+        requestLanguages.put(token,acceptedGeneration!=null&&acceptedGeneration.languages!=null?acceptedGeneration.languages:plugin.languages());
+        var acceptedClient=acceptedGeneration!=null&&acceptedGeneration.http!=null?acceptedGeneration.http:plugin.getHttpClient();
+        var acceptedCache=acceptedGeneration!=null&&acceptedGeneration.cache!=null?acceptedGeneration.cache:plugin.geminiCachedContentManager;
         ConversationHistory memory;
         long databaseId;
         synchronized (stateLock) {
@@ -303,7 +321,8 @@ public final class PublicAiManager {
             memory = history; databaseId = databaseSessionId; launchedTokens.add(token);
             if (charge != null) pendingRefunds.put(token, new PendingCharge(charge, current.cost(), token));
         }
-        PublicStream stream = current.profile().streamingEnabled() ? new PublicStream(current, token, session, asker) : null;
+        PublicStream stream = current.profile().streamingEnabled() ? new PublicStream(current, token, session, asker,requestLanguages.get(token)) : null;
+        final var titleSettings=acceptedGeneration!=null&&acceptedGeneration.titles!=null?acceptedGeneration.titles:ConversationTitleService.Settings.read(plugin.getConfig());
         try {
             showQuestion.run();
             plugin.schedulerAdapter.runAsync(() -> {
@@ -312,13 +331,23 @@ public final class PublicAiManager {
                 ConversationTitleService.Claim title = null;
                 try {
                     var profile = current.profile();
-                    var titleSettings = ConversationTitleService.Settings.read(plugin.getConfig());
+
                     var owner = ConversationOwner.publicAi();
-                    var ref = titleSettings.enabled() ? plugin.sessions.getConversation(owner, databaseId).join() : null;
+                    var stored=plugin.sessions.loadActiveSession(owner).join();
+                    if(stored.ref().id()!=databaseId)throw new CancellationException("Public session changed");
+                    var requestMemory=ConversationHistory.fromMessages(current.mode(),current.maxRounds(),stored.messages());
+                    if(!requestMemory.canAddRound()) {
+                        refundIfPending(token,null);
+                        broadcastToAll(new Message("public-ai-history-full"),null);
+                        synchronized(stateLock){if(activeRequestToken==token)history=requestMemory;}
+                        if(stream!=null)stream.abort();
+                        handleHistoryLimit();return;
+                    }
+                    var ref = titleSettings.enabled() ? stored.ref() : null;
                     boolean nativeTitleRequested = ref != null && ConversationTitleService.requestsNativeTitle(
                             titleSettings, ref, profile.adapter());
-                    ApiAdapter.AdapterResponse response = plugin.chatManager.callApi(profile, memory, prompt,
-                            stream == null ? null : stream::accept, () -> active(token, session), nativeTitleRequested, token);
+                    ApiAdapter.AdapterResponse response = plugin.chatManager.callApi(profile, requestMemory, prompt,
+                            stream == null ? null : stream::accept, () -> active(token, session), nativeTitleRequested, token,acceptedClient,acceptedCache);
                     ChatManager.requireAccepted(response);
                     if (response.completionStatus() == ApiAdapter.CompletionStatus.REFUSED && (response.content() == null || response.content().isBlank()))
                         response = new ApiAdapter.AdapterResponse(ChatManager.visibleContent(response), response.reasoning(), response.cacheUsage(), response.reasoningSignature(), response.contentBlocks(), response.completionStatus(), response.finishReason(), response.tokenUsage(), response.generatedTitle(), response.providerMetadataJson());
@@ -328,8 +357,8 @@ public final class PublicAiManager {
                         title = plugin.titles.claim(owner, databaseId, question, titleSettings.maxLength()).join();
                     }
                     if (title != null) plugin.titles.generate(title, titleSettings, new ConversationTitleService.Target(
-                            profile.providerName(), profile.adapter(), profile.baseUrl(), profile.apiKey(), profile.model()),
-                            question, response.content(), nativeTitleRequested, response.generatedTitle());
+                            profile.providerName(), profile.adapter(), profile.baseUrl(), profile.apiKey(), profile.model(),profile.connection()),
+                            question, response.content(), nativeTitleRequested, response.generatedTitle(),acceptedClient);
                     success = true;
                 } catch (Exception error) {
                     failure = error;
@@ -346,10 +375,14 @@ public final class PublicAiManager {
                         if (activeRequestToken == token) activeRequestToken = null;
                     }
                     launchedTokens.remove(token);
+                    requestVersions.remove(token);
+                    requestLanguages.remove(token);
                 }
             });
         } catch (RuntimeException failure) {
             launchedTokens.remove(token);
+            requestVersions.remove(token);
+                    requestLanguages.remove(token);
             refundIfPending(token, failure);
             synchronized (stateLock) {
                 if (activeRequestToken == token) activeRequestToken = null;
@@ -361,14 +394,16 @@ public final class PublicAiManager {
     private void completeRequest(Object token, long session, long databaseId, Settings current, String prompt,
             ApiAdapter.AdapterResponse response, PublicStream stream, org.bukkit.command.ConsoleCommandSender console) {
         var profile = current.profile();
-        var round = ChatManager.completedRound(profile.providerName(), profile.adapter(), prompt, response.content(), response);
+        var round = ChatManager.completedRound(ChatManager.replayScope(profile.connection(),profile.providerName(),profile.model()), profile.adapter(), prompt, response.content(), response);
         long now = System.currentTimeMillis();
         var rows = round.stream().map(message -> new ConversationHistory.Message(message, now)).toList();
         CompletableFuture<Void> commit;
         synchronized (stateLock) {
             if (!active(token, session)) throw new CancellationException("Stale public session");
             commit = plugin.sessions.appendRound(ConversationOwner.publicAi(), databaseId, rows,
-                    profile.providerName(), profile.model(), () -> !stopped && activeRequestToken == token);
+                    profile.providerName(), profile.model(), () -> !stopped && activeRequestToken == token,
+                    new ConversationRepository.Audit("public","public",profile.providerName(),profile.adapter().protocolId(),profile.model(),
+                        requestVersions.getOrDefault(token,0L),current.cost(),pendingRefunds.containsKey(token)?pendingRefunds.get(token).charge().refundable:0,ChatManager.safeAuditParameters(com.google.gson.JsonParser.parseString(profile.nativeParameters()==null?"{}":profile.nativeParameters()).getAsJsonObject()).toString()));
         }
         commit.join();
         synchronized (stateLock) {
@@ -380,24 +415,26 @@ public final class PublicAiManager {
         if (stream != null) stream.finish();
         var valid = (java.util.function.BooleanSupplier) () -> deliveryValid(session);
         if (summary != null && !summary.isBlank() && !"none".equals(current.display())) {
-            dispatch(new Message("public-ai-summary", "text", summary), null, null, valid);
+            dispatch(new Message("public-ai-summary", "text", summary), null, null, valid,requestLanguages.get(token));
         }
         var answer = new Message("public-ai-answer", "text", response.content());
-        dispatch(answer, null, null, valid);
+        dispatch(answer, null, null, valid,requestLanguages.get(token));
+        var acceptedLanguage=requestLanguages.get(token);
         if (console != null) plugin.schedulerAdapter.runGlobalTask(() -> {
-            if (valid.getAsBoolean()) answer.send(plugin.languageManager, console);
+            if (valid.getAsBoolean()) answer.send(acceptedLanguage, console);
         });
         if (checkHistoryLimit()) handleHistoryLimit();
     }
 
     /** Summary permission is distinct from permission to display a provider's raw reasoning. */
     static boolean thinkingEventAllowed(ChatManager.ApiRequestProfile profile, AiStreamClient.EventType type) {
-        if (!profile.thinkingEnabled()) return false;
+
         return switch (type) {
             case OPENAI_REASONING_SUMMARY -> "summary".equals(profile.display()) && profile.adapter() instanceof cn.xiaobingkuai123.mcai.adapter.OpenAIResponsesAdapter;
             case DEEPSEEK_REASONING -> "reasoning".equals(profile.display()) && profile.adapter() instanceof cn.xiaobingkuai123.mcai.adapter.DeepSeekAdapter;
             case GEMINI_THOUGHT_SUMMARY -> "summary".equals(profile.display()) && profile.includeThoughts() && profile.adapter() instanceof cn.xiaobingkuai123.mcai.adapter.GeminiAdapter;
             case ANTHROPIC_THINKING -> !"none".equals(profile.display()) && profile.adapter() instanceof cn.xiaobingkuai123.mcai.adapter.AnthropicAdapter;
+            case RAW_REASONING -> "reasoning".equals(profile.display());
             default -> false;
         };
     }
@@ -421,7 +458,7 @@ public final class PublicAiManager {
     }
 
     private String publicSummary(Settings current, String reasoning) {
-        return current.profile().thinkingEnabled() && !"none".equals(current.display()) ? reasoning : null;
+        return !"none".equals(current.display()) ? reasoning : null;
     }
 
     private boolean checkHistoryLimit() {
@@ -546,7 +583,7 @@ public final class PublicAiManager {
         }
     }
 
-    private record Delivery(Message message, UUID only, UUID excluded, java.util.function.BooleanSupplier valid) {}
+    private record Delivery(Message message, UUID only, UUID excluded, java.util.function.BooleanSupplier valid,LanguageManager language) {}
     private final java.util.Queue<Delivery> deliveries = new ConcurrentLinkedQueue<>();
     private final java.util.concurrent.atomic.AtomicBoolean dispatchScheduled = new java.util.concurrent.atomic.AtomicBoolean();
 
@@ -555,8 +592,11 @@ public final class PublicAiManager {
     }
 
     private void dispatch(Message message, UUID only, UUID excluded, java.util.function.BooleanSupplier valid) {
+        dispatch(message,only,excluded,valid,plugin.languages());
+    }
+    private void dispatch(Message message, UUID only, UUID excluded, java.util.function.BooleanSupplier valid,LanguageManager language) {
         if (stopped) return;
-        deliveries.offer(new Delivery(message, only, excluded, valid));
+        deliveries.offer(new Delivery(message, only, excluded, valid,language));
         scheduleDispatch();
     }
 
@@ -584,7 +624,7 @@ public final class PublicAiManager {
                             UUID id = recipient.getUniqueId();
                             for (Delivery delivery : batch) {
                                 if (delivery.valid().getAsBoolean() && (delivery.only() == null || delivery.only().equals(id))
-                                        && !id.equals(delivery.excluded())) delivery.message().send(plugin.languageManager, recipient);
+                                        && !id.equals(delivery.excluded())) delivery.message().send(delivery.language(), recipient);
                             }
                         } finally { completed.run(); }
                     }, completed);
@@ -697,12 +737,12 @@ public final class PublicAiManager {
         private volatile boolean closed;
         private final boolean hasAudience;
         private final java.util.concurrent.atomic.AtomicBoolean earlyRefreshScheduled = new java.util.concurrent.atomic.AtomicBoolean();
-        PublicStream(Settings current, Object token, long session, UUID asker) {
+        PublicStream(Settings current, Object token, long session, UUID asker,LanguageManager acceptedLanguage) {
             this.current = current; this.token = token; this.session = session;
             boolean onlyAsker = "asker".equals(current.audience());
             hasAudience = !onlyAsker || asker != null;
             bars = new PublicBossBars(plugin.schedulerAdapter, this::canRefresh,
-                    plugin.languageManager::get, onlyAsker ? asker : null, current.bufferPoints());
+                    acceptedLanguage::get, onlyAsker ? asker : null, current.bufferPoints());
             publicStreams.add(this);
             if (hasAudience) scheduleRefresh(this::tick, 0);
         }
@@ -742,18 +782,12 @@ public final class PublicAiManager {
     }
 
     void reloadConfiguration() {
-        Settings next = Settings.read(plugin);
-        List<PendingCharge> refunds;
-        synchronized (stateLock) {
-            ++sessionId;
-            activeRequestToken = null;
-            history.reconfigure(next.mode(), next.maxRounds());
-            settings = next;
-            refunds = invalidateRequests();
-
+        Settings next=Settings.read(plugin);
+        synchronized(stateLock) {
+            settings=next;
+            // An accepted request retains its profile, history and lifecycle through reload.
+            if(activeRequestToken==null)history.reconfigure(next.mode(),next.maxRounds());
         }
-        refundAll(refunds);
-        publicStreams.forEach(PublicStream::abort);
     }
 
     private void refundIfPending(Object token, Exception failure) {

@@ -15,13 +15,23 @@ class ProviderMetadataFilterTest {
         var rows = List.of(new ConversationHistory.Message("user", "Question", 100), message);
         var history = ConversationHistory.fromMessages(ConversationHistory.Mode.SLIDING, 10, rows);
         var prompt = history.promptMessages().getLast();
-        assertSame(prompt, ProviderMetadataFilter.filter(prompt, "OpenAI", "Responses"));
-        var expected = new ApiAdapter.Message("assistant", "Answer");
+        assertSame(prompt, ProviderMetadataFilter.filter(prompt, "openai", "responses"));
+        var expected = new ApiAdapter.Message("assistant", "");
         assertEquals(expected, ProviderMetadataFilter.filter(prompt, "openai", "chat-completions"));
         assertEquals(expected, ProviderMetadataFilter.filter(prompt, "gemini", "responses"));
         assertEquals(expected, ProviderMetadataFilter.filter(prompt, null, null));
         assertEquals(rows, history.persistedMessages());
         assertEquals(message.providerMetadataJson(), prompt.providerMetadataJson());
+    }
+
+    @Test void connectionAndModelScopesAreCaseSensitiveAndDoNotLeakThoughts() {
+        var original=new ApiAdapter.Message("assistant","private thought","thinking","signature","openai-a@ModelA","responses","{}");
+        assertSame(original,ProviderMetadataFilter.filter(original,"openai-a@ModelA","responses"));
+        for(String scope:List.of("openai-b@ModelA","openai-a@modela","openai-a@ModelB")) {
+            var projected=ProviderMetadataFilter.filter(original,scope,"responses");
+            assertEquals("",projected.content());assertNull(projected.signature());assertEquals("{}",projected.providerMetadataJson());
+        }
+        assertEquals("private thought",original.content());
     }
 
     @Test void archivesProviderResponsesAndReplaysOnlyMatchingProtocolFields() throws Exception {

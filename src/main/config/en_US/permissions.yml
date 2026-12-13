@@ -1,0 +1,104 @@
+# --------------------------------
+# McAI Player Plans
+#
+# Configure free allowances, purchases, AI access, request limits and session limits.
+#
+# GitHub: https://github.com/xiaobingkuai123/mcai
+# --------------------------------
+# Plan ID used when no nonempty permission matches; must exist in plans.
+default-plan: default
+# Plan IDs start with a lowercase ASCII letter or digit and may also contain lowercase letters, digits, _ and -.
+# Only the highest-priority matching plan applies; allowances do not stack. Every priority must be unique.
+# extends supports one parent: maps merge recursively, lists replace; inheritance cycles are rejected.
+# Plan benefits do not replace command permissions such as mcai.use; mcai.admin alone does not grant unlimited points.
+# Daily balance = current plan free points + today purchases - today usage.
+# When the server JVM local date changes, both purchased and used points reset; purchases do not carry into the next day.
+# Session display time zones do not affect resets, and plan changes do not infer the origin of previous consumption.
+plans:
+  default:
+    # Integer matching priority; larger values win.
+    priority: 0
+    # Permission required to match this plan; an empty string does not match permissions and can serve as the fallback.
+    permission: ''
+    # Daily free points: 0 grants none, -1 is unlimited; otherwise a nonnegative integer.
+    daily-free-points: 10
+    # Point purchase settings; require Vault and an available economy provider.
+    purchase:
+      # Allow point purchases for this plan.
+      enabled: true
+      # Server economy currency per point; must be finite and greater than 0.
+      price-per-point: 100.0
+      # Maximum points purchased daily; 0 prevents purchases, -1 removes the daily quantity limit.
+      daily-limit: 20
+      # Minimum points per purchase, an integer of at least 1.
+      min: 1
+      # Maximum points per purchase, at least min; daily-limit still applies.
+      max: 20
+    access:
+      # Allowed group list: * includes future groups, !id excludes a group, [] denies all groups.
+      # Quote rules containing * or !; explicit group lists avoid automatically granting newly added expensive groups.
+      groups:
+      - deepseek
+      - openai
+      # Option restrictions within allowed groups: absent allows all, [] denies all; * and !id are supported.
+      # This cannot open a group missing from access.groups. Each group option list replaces its inherited list.
+      options:
+        deepseek:
+        - 'off'
+        - low
+        openai:
+        - fast
+      # Allow public AI; corresponding permissions including mcai.use and mcai.public.use are still required.
+      public: true
+    request:
+      # Player question length limit measured in Java UTF-16 code units; 0 or a negative value removes the limit.
+      max-question-length: 200
+      # Player requests allowed in a sliding 60-second window, a nonnegative integer; 0 rejects requests rather than allowing unlimited use.
+      # Applies when config.yml rate-limit.enabled is true.
+      per-minute: 3
+    sessions:
+      # Player session count limit, an integer of at least 1; existing sessions are not automatically deleted.
+      max-count: 10
+      # History question/answer rounds used for private requests, a nonnegative integer; one round is a user question and its reply.
+      # In sliding mode, 0 sends no history; in accumulate mode, 0 prevents new rounds.
+      context-rounds: 5
+      # Context mode: sliding keeps recent rounds; accumulate prompts for session action when the round limit is reached.
+      mode: sliding
+      # Allow creating, opening, renaming, deleting, clearing and viewing sessions individually; omitted operations default to allowed.
+      operations:
+        new: true
+        open: true
+        rename: true
+        delete: true
+        clear: true
+        view: true
+  # VIP example: inherits the default plan; access.groups and each group option list replace their parent lists.
+  vip:
+    extends: default
+    permission: mcai.group.vip
+    priority: 10
+    daily-free-points: 50
+    access:
+      groups:
+      - deepseek
+      - openai
+      - high
+      options:
+        deepseek:
+        - '*'
+        openai:
+        - '*'
+    sessions:
+      max-count: 30
+      context-rounds: 10
+  # Administrative benefits example; requires mcai.group.admin rather than mcai.admin alone.
+  admin:
+    extends: vip
+    permission: mcai.group.admin
+    priority: 100
+    daily-free-points: -1
+    sessions:
+      max-count: 100
+      context-rounds: 20
+
+# context-rounds: 0 means no replay in sliding; accumulate rejects every new round. Stored messages are retained.

@@ -71,7 +71,7 @@ public class EconomyManager {
                 pointsBought = 0;
             }
         }
-        synchronized int getRemaining(int maxFreePoints) { resetIfNewDay(); return maxFreePoints + pointsBought - pointsUsed; }
+        synchronized int getRemaining(int maxFreePoints) { resetIfNewDay(); return (int)Math.clamp((long)maxFreePoints + pointsBought - pointsUsed,Integer.MIN_VALUE,Integer.MAX_VALUE); }
         synchronized Map<String, Object> serialize() {
             resetIfNewDay();
             Map<String, Object> map = new LinkedHashMap<>();
@@ -169,10 +169,10 @@ public class EconomyManager {
                 java.nio.file.Files.move(new File(dailyUsageFile.getPath() + ".tmp").toPath(), dailyUsageFile.toPath(),
                         java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException moveFailure) {
-                plugin.getLogger().warning(plugin.languageManager.get("log-dayuse-save-failure"));
+                plugin.getLogger().warning(plugin.languages().get("log-dayuse-save-failure"));
             }
         } catch (IOException e) {
-            plugin.getLogger().warning(plugin.languageManager.get("log-dayuse-save-failure"));
+            plugin.getLogger().warning(plugin.languages().get("log-dayuse-save-failure"));
         }
     }
 
@@ -200,68 +200,46 @@ public class EconomyManager {
     }
 
     public int getCostForMode(String mode) {
-        if ("normal".equals(mode)) return plugin.normalCostPoints;
-        if ("normal_think".equals(mode)) return plugin.normalThinkCostPoints;
-        if ("pro".equals(mode)) return plugin.proCostPoints;
-        if ("pro_think".equals(mode)) return plugin.proThinkCostPoints;
-        return plugin.normalCostPoints;
+        var option=plugin.runtime.options.get(mode);
+        if(option==null)throw new IllegalArgumentException("Unknown group/option: "+mode);
+        return option.cost();
     }
 
+    RuntimeConfiguration.Plan plan(Player player) {return plugin.runtime.plan(player::hasPermission);}
     public GroupConfig getGroupConfig(Player player) {
-        return player.isOnline()
-                ? sessionLimits.online(player.getUniqueId(), plugin.getConfig(), player::hasPermission)
-                : resolveGroup(plugin.getConfig(), player::hasPermission);
+        return sessionLimits.online(player.getUniqueId(), plugin.runtime, player::hasPermission);
     }
+    double purchasePrice(Player player) {return plan(player).values().getDouble("purchase.price-per-point",100);}
+    int purchaseLimit(Player player) {return plan(player).values().getInt("purchase.daily-limit",20);}
+    boolean sessionAllowed(Player player,String operation) {return player.hasPermission("mcai.use")&&plan(player).values().getBoolean("sessions.operations."+operation,true);}
 
     static final class SessionLimits {
         private final Map<UUID, Integer> lastResolved = new ConcurrentHashMap<>();
 
-        GroupConfig online(UUID id, ConfigurationSection config, java.util.function.Predicate<String> hasPermission) {
-            GroupConfig group = resolveGroup(config, hasPermission);
+        GroupConfig online(UUID id, RuntimeConfiguration config, java.util.function.Predicate<String> hasPermission) {
+            GroupConfig group = groupConfig(config.plan(hasPermission));
             lastResolved.put(id, group.maxSessions);
             return group;
         }
 
-        int offline(UUID id, ConfigurationSection config) {
-            Integer saved = lastResolved.get(id);
-            return saved != null ? saved : Math.max(1, config.getInt(
-                    "permissions.groups.default.max-sessions", DEFAULT_MAX_SESSIONS));
+        int offline(UUID id, RuntimeConfiguration config) {
+            return lastResolved.getOrDefault(id, config.plan(ignored -> false).values().getInt("sessions.max-count", DEFAULT_MAX_SESSIONS));
         }
     }
 
-    private static GroupConfig resolveGroup(ConfigurationSection config, java.util.function.Predicate<String> hasPermission) {
-        ConfigurationSection groups = config.getConfigurationSection("permissions.groups");
-        ConfigurationSection defaults = groups == null ? null : groups.getConfigurationSection("default");
-        GroupConfig selected = defaults == null ? new GroupConfig("default", "", 10, 200,
-                Math.max(0, config.getInt("ai.sessions.context.max-rounds", DEFAULT_HISTORY_ROUNDS)), DEFAULT_MAX_SESSIONS)
-                : groupConfig("default", defaults);
-        if (groups == null) return selected;
-        for (String name : groups.getKeys(false)) {
-            if ("default".equalsIgnoreCase(name)) continue;
-            ConfigurationSection section = groups.getConfigurationSection(name);
-            if (section == null) continue;
-            String permission = section.getString("permission", "mcai.group." + name);
-            if (!permission.isBlank() && hasPermission.test(permission)) selected = groupConfig(name, section);
-        }
-        return selected;
+    static GroupConfig groupConfig(RuntimeConfiguration.Plan plan) {
+        var values = plan.values();
+        return new GroupConfig(plan.id(), plan.permission(), values.getInt("daily-free-points", 10),
+                values.getInt("request.max-question-length", 200), values.getInt("sessions.context-rounds", DEFAULT_HISTORY_ROUNDS),
+                values.getInt("sessions.max-count", DEFAULT_MAX_SESSIONS));
     }
-
-    static GroupConfig groupConfig(String name, ConfigurationSection section) {
-        return new GroupConfig(name,
-                section.getString("permission", ""),
-                section.getInt("max-points", 10),
-                section.getInt("max-question-length", 200),
-                Math.max(0, section.getInt("max-context-rounds", section.getRoot().getInt("ai.sessions.context.max-rounds", DEFAULT_HISTORY_ROUNDS))),
-                Math.max(1, section.getInt("max-sessions", section.getRoot().getInt("permissions.groups.default.max-sessions", DEFAULT_MAX_SESSIONS))));
-    }
-
     java.util.concurrent.CompletableFuture<Integer> resolveSessionLimit(UUID id) {
         Player player = plugin.getServer().getPlayer(id);
-        if (player == null) return java.util.concurrent.CompletableFuture.completedFuture(sessionLimits.offline(id, plugin.getConfig()));
+        if (player == null) return java.util.concurrent.CompletableFuture.completedFuture(sessionLimits.offline(id, plugin.runtime));
         var limit = new java.util.concurrent.CompletableFuture<Integer>();
         Runnable resolve = () -> {
             try {
-                limit.complete(player.isOnline() ? getGroupConfig(player).maxSessions : sessionLimits.offline(id, plugin.getConfig()));
+                limit.complete(player.isOnline() ? getGroupConfig(player).maxSessions : sessionLimits.offline(id, plugin.runtime));
             } catch (RuntimeException error) {
                 limit.completeExceptionally(error);
             }
@@ -269,7 +247,7 @@ public class EconomyManager {
         boolean onPlayerThread = plugin.schedulerAdapter instanceof FoliaScheduler
                 ? org.bukkit.Bukkit.isOwnedByCurrentRegion(player) : org.bukkit.Bukkit.isPrimaryThread();
         if (onPlayerThread) resolve.run();
-        else plugin.schedulerAdapter.runTask(player, resolve, () -> limit.complete(sessionLimits.offline(id, plugin.getConfig())));
+        else plugin.schedulerAdapter.runTask(player, resolve, () -> limit.complete(sessionLimits.offline(id, plugin.runtime)));
         return limit;
     }
 
@@ -282,16 +260,6 @@ public class EconomyManager {
         return plugin.chatManager.conversationMemory(player.getUniqueId(), limit).roundCount();
     }
 
-    public boolean canStartConversationRound(Player player) {
-        if (plugin.historyMode != ConversationHistory.Mode.ACCUMULATE) return true;
-        int limit = getConversationRoundLimit(player);
-        ConversationHistory history = plugin.chatManager.conversationMemory(player.getUniqueId(), limit);
-        if (history.canAddRound()) return true;
-        player.sendMessage(plugin.languageManager.get(player, "round-limit-reached", "limit", String.valueOf(limit)));
-        plugin.openNextRoundPrompt(player);
-        return false;
-    }
-
     public int getRemainingPoints(Player player) {
         GroupConfig config = getGroupConfig(player);
         if (config.maxPoints < 0) return 999;
@@ -299,67 +267,55 @@ public class EconomyManager {
         return record.getRemaining(config.maxPoints);
     }
 
-    public boolean performPreChecks(Player player, String question, String mode) {
+    public boolean performPreChecks(Player player,String question,String mode) {
+        var generation=plugin.runtime;
+        return performPreChecks(player,question,mode,generation,generation.plan(player::hasPermission));
+    }
+    boolean performPreChecks(Player player, String question, String mode,RuntimeConfiguration generation,RuntimeConfiguration.Plan plan) {
         if (plugin.activePlayerRequests.containsKey(player.getUniqueId())) {
-            player.sendMessage(plugin.languageManager.get(player, "stream-busy"));
+            player.sendMessage(plugin.languages().get(player, "stream-busy"));
             return false;
         }
 
-        McAI.PersonalMode selected = plugin.personalModes.get(mode.startsWith("pro")
-                ? (mode.endsWith("_think") ? "advanced-thinking" : "advanced")
-                : (mode.endsWith("_think") ? "normal-thinking" : "normal"));
-        if (selected == null) {
-            player.sendMessage(plugin.languageManager.get(player, "log-provider-section-missing", "provider", "personal mode"));
-            return false;
-        }
-        if (selected.apiKey().isBlank() || selected.apiKey().contains("xxx")) {
-            player.sendMessage(plugin.languageManager.get(player, "no-api-key", "provider", selected.provider()));
-            return false;
-        }
+        McAI.PersonalMode selected=(generation.configuration()!=null?generation.requests():plugin.requestModes()).get(mode);
+        if(selected==null||!generation.accessible(plan,generation.options.get(mode))) {player.sendMessage(plugin.languages().get(player,"no-permission"));return false;}
+        if(selected.apiKey().contains("xxx")) {player.sendMessage(plugin.languages().get(player,"no-api-key","provider",selected.provider()));return false;}
 
-        GroupConfig groupConfig = getGroupConfig(player);
+        GroupConfig groupConfig = groupConfig(plan);
         if (groupConfig.maxQuestionLength > 0 && question.length() > groupConfig.maxQuestionLength) {
-            player.sendMessage(plugin.languageManager.get(player, "question-too-long", "limit", String.valueOf(groupConfig.maxQuestionLength)));
+            player.sendMessage(plugin.languages().get(player, "question-too-long", "limit", String.valueOf(groupConfig.maxQuestionLength)));
             return false;
         }
-        if (!canStartConversationRound(player)) return false;
-        if (!checkRateLimit(player)) {
-            player.sendMessage(plugin.languageManager.get(player, "rate-limited", "limit", String.valueOf(plugin.ratePerMinute)));
+        // The authoritative round check runs on the full database session before HTTP submission.
+        var config=generation.configuration()!=null?generation.configuration():plugin.getConfig();
+        if (config.getBoolean("rate-limit.enabled",true)&&!plugin.rateLimiter.acquire(player.getUniqueId(),plan.values().getInt("request.per-minute",3))) {
+            player.sendMessage(plugin.languages().get(player, "rate-limited", "limit", String.valueOf(plan.values().getInt("request.per-minute",3))));
             return false;
         }
-        if (!checkDailyLimit(player, mode)) return false;
+        if(config.getBoolean("daily-limit.enabled",true)&&groupConfig.maxPoints>=0) {
+            var record=dailyUsageRecords.computeIfAbsent(player.getUniqueId(),id->new DailyUsageRecord());
+            if(record.getRemaining(groupConfig.maxPoints)<selected.cost()) {
+                player.sendMessage(plugin.languages().get(player,"daily-limit-reached"));return false;
+            }
+        }
         return true;
     }
 
     boolean checkRateLimit(Player player) {
-        if (!plugin.rateLimitEnabled) return true;
-        return plugin.rateLimiter.acquire(player.getUniqueId(), plugin.ratePerMinute);
-    }
-
-    private boolean checkDailyLimit(Player player, String mode) {
-        if (!plugin.dailyLimitEnabled) return true;
-        GroupConfig config = getGroupConfig(player);
-        if (config.maxPoints < 0) return true;
-        int cost = getCostForMode(mode);
-        DailyUsageRecord record = dailyUsageRecords.computeIfAbsent(player.getUniqueId(), k -> new DailyUsageRecord());
-        if (record.getRemaining(config.maxPoints) < cost) {
-            player.sendMessage(plugin.economyEnabled
-                    ? plugin.languageManager.get(player, "daily-limit-reached")
-                    : plugin.languageManager.get(player, "daily-limit-no-economy"));
-            plugin.soundManager.playPointsExhausted(player);
-            return false;
-        }
-        return true;
+        if (!plugin.getConfig().getBoolean("rate-limit.enabled",true)) return true;
+        return plugin.rateLimiter.acquire(player.getUniqueId(), plan(player).values().getInt("request.per-minute",3));
     }
 
     public Charge consumePoints(Player player, String mode) {
         return consumePoints(player, getCostForMode(mode));
     }
 
-    public Charge consumePoints(Player player, int cost) {
+    public Charge consumePoints(Player player,int cost) {
+        return consumePoints(player,cost,getGroupConfig(player),plugin.getConfig().getBoolean("daily-limit.enabled",true));
+    }
+    Charge consumePoints(Player player, int cost,GroupConfig config,boolean dailyLimitEnabled) {
         if (cost < 0) throw new IllegalStateException("Negative points cost");
-        if (!plugin.dailyLimitEnabled) return new Charge(null, "", 0);
-        GroupConfig config = getGroupConfig(player);
+        if (!dailyLimitEnabled) return new Charge(null, "", 0);
         if (config.maxPoints < 0) return new Charge(null, "", 0);
 
         DailyUsageRecord record = dailyUsageRecords.computeIfAbsent(
@@ -369,7 +325,7 @@ public class EconomyManager {
             record.resetIfNewDay();
             long remaining = (long) config.maxPoints + record.pointsBought - record.pointsUsed;
             if (remaining < cost || (long) record.pointsUsed + cost > Integer.MAX_VALUE) {
-                player.sendMessage(plugin.languageManager.get(player, "daily-limit-reached"));
+                player.sendMessage(plugin.languages().get(player, "daily-limit-reached"));
                 return null;
             }
             record.pointsUsed += cost;
@@ -390,7 +346,7 @@ public class EconomyManager {
     }
 
     net.milkbowl.vault.economy.Economy purchaseProvider() {
-        if (!plugin.isEnabled() || !Double.isFinite(plugin.costPerPoint) || plugin.costPerPoint <= 0
+        if (!plugin.isEnabled()
                 || !plugin.getServer().getPluginManager().isPluginEnabled("Vault")) return null;
         var registration = plugin.getServer().getServicesManager().getRegistration(net.milkbowl.vault.economy.Economy.class);
         if (registration == null || !registration.getPlugin().isEnabled()) return null;
@@ -398,46 +354,60 @@ public class EconomyManager {
         return provider.isEnabled() ? provider : null;
     }
 
-    public void performPurchase(Player player, int amount) {
+    record PurchaseQuote(long version,String plan,int amount,double price,int min,int max,int dailyLimit,
+                         net.milkbowl.vault.economy.Economy provider) {}
+    PurchaseQuote quote(Player player,int amount) {
+        var generation=plugin.runtime;var plan=generation.plan(player::hasPermission);var rules=plan.values();
+        return new PurchaseQuote(generation.version,plan.id(),amount,rules.getDouble("purchase.price-per-point",100),rules.getInt("purchase.min",1),rules.getInt("purchase.max",20),rules.getInt("purchase.daily-limit",20),purchaseProvider());
+    }
+    public void performPurchase(Player player, int amount) { performPurchase(player,quote(player,amount)); }
+    void performPurchase(Player player, PurchaseQuote quote) {
         plugin.schedulerAdapter.runTask(player, () -> {
+            var current=plan(player);
+            if(plugin.runtime.version!=quote.version()||!current.id().equals(quote.plan())||purchaseProvider()!=quote.provider()) {
+                player.sendMessage(plugin.languages().get(player,"configuration-changed"));return;
+            }
+            int amount=quote.amount();
             if (!player.isOnline() || !player.hasPermission("mcai.use")) return;
-            var economy = purchaseProvider();
+            var economy = quote.provider();
             if (economy == null) {
-                player.sendMessage(plugin.languageManager.get(player, "buy-disabled"));
+                player.sendMessage(plugin.languages().get(player, "buy-disabled"));
                 return;
             }
-            double price = plugin.costPerPoint;
+            var rules=plan(player).values();
+            if(!rules.getBoolean("purchase.enabled",true)||amount<quote.min()||amount>quote.max()) {player.sendMessage(plugin.languages().get(player,"buy-invalid-number"));return;}
+            double price = quote.price();
             double totalCost = price * amount;
             if (amount <= 0 || !Double.isFinite(price) || price <= 0 || !Double.isFinite(totalCost)) {
-                player.sendMessage(plugin.languageManager.get(player, "buy-invalid-number"));
+                player.sendMessage(plugin.languages().get(player, "buy-invalid-number"));
                 return;
             }
 
             DailyUsageRecord record = dailyUsageRecords.computeIfAbsent(
                     player.getUniqueId(), k -> new DailyUsageRecord());
-            PurchaseReservation reservation = record.reservePurchase(amount, plugin.maxBuyPerDay);
+            PurchaseReservation reservation = record.reservePurchase(amount, quote.dailyLimit());
             if (reservation.status() != PurchaseStatus.RESERVED) {
                 player.sendMessage(reservation.status() == PurchaseStatus.INVALID_AMOUNT
-                        ? plugin.languageManager.get(player, "buy-invalid-number")
-                        : plugin.languageManager.get(player, "buy-max-today", "remain", String.valueOf(reservation.remainingAllowance())));
-                plugin.soundManager.playBuyFail(player);
+                        ? plugin.languages().get(player, "buy-invalid-number")
+                        : plugin.languages().get(player, "buy-max-today", "remain", String.valueOf(reservation.remainingAllowance())));
+                plugin.sounds().playBuyFail(player);
                 return;
             }
 
             boolean purchased = false;
             try {
                 if (!economy.has(player, totalCost)) {
-                    player.sendMessage(plugin.languageManager.get(player, "buy-not-enough-money",
+                    player.sendMessage(plugin.languages().get(player, "buy-not-enough-money",
                             "cost", economy.format(totalCost),
                             "balance", economy.format(economy.getBalance(player))));
-                    plugin.soundManager.playBuyFail(player);
+                    plugin.sounds().playBuyFail(player);
                     return;
                 }
                 EconomyResponse response = economy.withdrawPlayer(player, totalCost);
                 purchased = response.transactionSuccess();
                 if (!purchased) {
-                    player.sendMessage(plugin.languageManager.get(player, "buy-transaction-failed"));
-                    plugin.soundManager.playBuyFail(player);
+                    player.sendMessage(plugin.languages().get(player, "buy-transaction-failed"));
+                    plugin.sounds().playBuyFail(player);
                     return;
                 }
             } finally {
@@ -445,11 +415,11 @@ public class EconomyManager {
             }
 
             saveDailyUsageDataAsync();
-            player.sendMessage(plugin.languageManager.get(player, "buy-success",
+            player.sendMessage(plugin.languages().get(player, "buy-success",
                     "amount", String.valueOf(amount),
                     "cost", economy.format(totalCost),
                     "balance", economy.format(economy.getBalance(player))));
-            plugin.soundManager.playBuySuccess(player);
+            plugin.sounds().playBuySuccess(player);
         });
     }
 
@@ -457,29 +427,32 @@ public class EconomyManager {
         if (!player.isOnline() || !player.hasPermission("mcai.use")) return;
         var economy = purchaseProvider();
         if (economy == null) {
-            player.sendMessage(plugin.languageManager.get(player, "buy-disabled"));
+            player.sendMessage(plugin.languages().get(player, "buy-disabled"));
             return;
         }
+        plugin.inputVersions.put(player.getUniqueId(),plugin.runtime.version);
         plugin.waitingInputType.put(player.getUniqueId(), "buy");
         player.closeInventory();
         DailyUsageRecord record = dailyUsageRecords.computeIfAbsent(player.getUniqueId(), k -> new DailyUsageRecord());
         record.resetIfNewDay();
-        String maxStr = plugin.maxBuyPerDay < 0 ? "∞" : String.valueOf(plugin.maxBuyPerDay);
-        String messageKey = plugin.maxBuyPerDay < 0 ? "buy-input-remain-unlimited" : "buy-input-remain";
-        player.sendMessage(plugin.languageManager.get(player, "buy-input-prompt",
-                "price", economy.format(plugin.costPerPoint)));
-        player.sendMessage(plugin.languageManager.get(player, messageKey,
+        String maxStr = purchaseLimit(player) < 0 ? "∞" : String.valueOf(purchaseLimit(player));
+        String messageKey = purchaseLimit(player) < 0 ? "buy-input-remain-unlimited" : "buy-input-remain";
+        player.sendMessage(plugin.languages().get(player, "buy-input-prompt",
+                "price", economy.format(purchasePrice(player))));
+        player.sendMessage(plugin.languages().get(player, messageKey,
                 "bought", String.valueOf(record.pointsBought), "max", maxStr));
     }
 
     public void handlePurchaseInput(Player player, String message) {
         plugin.waitingInputType.remove(player.getUniqueId());
+        Long version=plugin.inputVersions.remove(player.getUniqueId());
+        if(version==null||version!=plugin.runtime.version){player.sendMessage(plugin.languages().get(player,"configuration-changed"));return;}
         int amount;
         try { amount = Integer.parseInt(message.trim()); } catch (NumberFormatException e) {
-            player.sendMessage(plugin.languageManager.get(player, "buy-invalid-number"));
+            player.sendMessage(plugin.languages().get(player, "buy-invalid-number"));
             return;
         }
-        performPurchase(player, amount);
+        PurchaseMenus.confirm(plugin,player,amount);
     }
 
     public void givePoints(CommandSender sender, Player target, int amount) {
@@ -492,14 +465,14 @@ public class EconomyManager {
 
     private void changePoints(CommandSender sender, Player target, int amount, boolean give) {
         if (amount <= 0) {
-            sender.sendMessage(plugin.languageManager.get(sender, "buy-invalid-number"));
+            sender.sendMessage(plugin.languages().get(sender, "buy-invalid-number"));
             return;
         }
         plugin.schedulerAdapter.runTask(target, () -> {
             final String targetName = target.getName();
             if (!target.isOnline()) {
                 plugin.schedulerAdapter.runTask(sender, () ->
-                        sender.sendMessage(plugin.languageManager.get(sender,
+                        sender.sendMessage(plugin.languages().get(sender,
                                 "player-not-found", "player", targetName)));
                 return;
             }
@@ -511,7 +484,7 @@ public class EconomyManager {
                 long next = (long) record.pointsBought + record.pendingPurchases + amount;
                 if (give && next > Integer.MAX_VALUE) {
                     plugin.schedulerAdapter.runTask(sender, () ->
-                            sender.sendMessage(plugin.languageManager.get(sender, "buy-invalid-number")));
+                            sender.sendMessage(plugin.languages().get(sender, "buy-invalid-number")));
                     return;
                 }
                 actual = give ? amount : Math.min(amount, Math.max(0, record.pointsBought));
@@ -519,11 +492,11 @@ public class EconomyManager {
             }
             saveDailyUsageDataAsync();
             String prefix = give ? "give" : "take";
-            target.sendMessage(plugin.languageManager.get(target,
+            target.sendMessage(plugin.languages().get(target,
                     prefix + "-success-broadcast", "amount", String.valueOf(actual)));
-            if (give) plugin.soundManager.playBuySuccess(target);
+            if (give) plugin.sounds().playBuySuccess(target);
             plugin.schedulerAdapter.runTask(sender, () ->
-                    sender.sendMessage(plugin.languageManager.get(sender, prefix + "-success",
+                    sender.sendMessage(plugin.languages().get(sender, prefix + "-success",
                             "player", targetName, "amount", String.valueOf(actual))));
         });
     }

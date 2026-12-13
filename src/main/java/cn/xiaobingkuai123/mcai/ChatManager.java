@@ -50,11 +50,23 @@ public class ChatManager {
     }
 
     private void askPlayerOnEntity(Player player, String question, String mode) {
-        if (!personalEnabled()) {
-            player.sendMessage(plugin.languageManager.get(player, "personal-ai-disabled"));
-            return;
+        var generation=plugin.runtime;
+        var acceptedConfig=generation.configuration()!=null?generation.configuration():plugin.getConfig();
+        if (!acceptedConfig.getBoolean("ai.personal.enabled",true)) {
+            player.sendMessage(plugin.languages().get(player, "personal-ai-disabled"));return;
         }
-        if (!economyManager.performPreChecks(player, question, mode)) return;
+        McAI.PersonalMode configured=(generation.configuration()!=null?generation.requests():plugin.requestModes()).get(mode);
+        if(!player.hasPermission("mcai.use") || configured==null || !generation.accessible(generation.plan(player::hasPermission),generation.options.get(mode))) {player.sendMessage(plugin.languageManager.get(player,"no-permission"));return;}
+        final var requestLanguage=generation.languages!=null?generation.languages:plugin.languages();
+        final var requestSounds=generation.sounds!=null?generation.sounds:plugin.sounds();
+        final var requestPlan=generation.plan(player::hasPermission);
+        final var requestConfig=configured.configuration();
+        final var policy=PrivateConversationPolicy.resolve(generation,requestPlan);
+        final var requestHistoryMode=policy.mode();
+        final var titleSettings=ConversationTitleService.Settings.read(requestConfig);
+        final var requestClient=generation.http!=null?generation.http:plugin.getHttpClient();
+        final var requestCache=generation.cache!=null?generation.cache:plugin.geminiCachedContentManager;
+        if (!economyManager.performPreChecks(player, question, mode,generation,requestPlan)) return;
         UUID playerId = player.getUniqueId();
         final String playerName = player.getName();
         final RequestLifecycle requestToken = new RequestLifecycle();
@@ -63,23 +75,19 @@ public class ChatManager {
         synchronized (plugin.playerHistoryLock(playerId)) {
             historyGeneration = plugin.playerHistoryGeneration(playerId);
             if (plugin.activePlayerRequests.putIfAbsent(playerId, requestToken) != null) {
-                player.sendMessage(plugin.languageManager.get(player, "stream-busy"));
+                player.sendMessage(requestLanguage.get(player, "stream-busy"));
                 return;
             }
         }
 
-        boolean streaming = plugin.getConfig().getBoolean("ai.adapters.request.streaming", true)
-                && plugin.getConfig().getBoolean("ai.personal.streaming.enabled", true);
+        boolean streaming = requestConfig.getBoolean("ai.request.streaming", true)
+                && requestConfig.getBoolean("ai.personal.streaming.enabled", true);
 
-        if (!economyManager.canStartConversationRound(player)) {
-            plugin.activePlayerRequests.remove(playerId, requestToken);
-            return;
-        }
-        final int maxHist = economyManager.getConversationRoundLimit(player);
-        final int modeCost = economyManager.getCostForMode(mode);
+        final int maxHist = policy.rounds();
+        final int modeCost = configured.cost();
         final EconomyManager.Charge charge;
         try {
-            charge = economyManager.consumePoints(player, mode);
+            charge = economyManager.consumePoints(player, modeCost,EconomyManager.groupConfig(requestPlan),requestConfig.getBoolean("daily-limit.enabled",true));
         } catch (RuntimeException e) {
             plugin.activePlayerRequests.remove(playerId, requestToken);
             throw e;
@@ -90,17 +98,17 @@ public class ChatManager {
             return;
         }
 
-        plugin.soundManager.playThinkingStart(player);
-        player.sendMessage(plugin.languageManager.get(player, "thinking"));
-        final PlayerStreamOutput output = streaming ? new PlayerStreamOutput(plugin, player) : null;
+        requestSounds.playThinkingStart(player);
+        player.sendMessage(requestLanguage.get(player, "thinking"));
+        final PlayerStreamOutput output = streaming ? new PlayerStreamOutput(plugin, player,requestConfig,requestLanguage,requestSounds) : null;
         if (output != null) {
             plugin.activeStreamOutputs.put(playerId, output);
             // Show the BossBar immediately while waiting for the first stream delta.
             output.start();
         }
 
-        if (plugin.logToConsole) {
-            plugin.getLogger().info("[" + plugin.languageManager.get("log-request-prefix") + "] "
+        if (requestConfig.getBoolean("ai.personal.console.log-to-console",false)) {
+            plugin.getLogger().info("[" + requestLanguage.get("log-request-prefix") + "] "
                     + playerName + " [" + mode + "]: " + redactLog(question));
         }
 
@@ -112,7 +120,18 @@ public class ChatManager {
                 ConversationOwner owner = ConversationOwner.player(playerId);
                 ConversationRepository.Session session = plugin.sessions.loadActiveSession(owner).join();
                 long sessionId = session.ref().id();
-                ConversationHistory memory = ConversationHistory.fromMessages(plugin.historyMode, maxHist, session.messages());
+                ConversationHistory memory = policy.restore(session.messages());
+                if (!memory.canAddRound()) {
+                    economyManager.refundPoints(charge, modeCostFinal);
+                    if(output!=null)plugin.schedulerAdapter.runTask(player,output::closeNow,output::closeOnDisable);
+                    plugin.schedulerAdapter.runTask(player, () -> {
+                        if (player.isOnline()) {
+                            player.sendMessage(requestLanguage.get(player, "round-limit-reached", "limit", String.valueOf(maxHist)));
+                            plugin.openNextRoundPrompt(player);
+                        }
+                    });
+                    return;
+                }
                 synchronized (plugin.playerHistoryLock(playerId)) {
                     ensureActive(playerId, requestToken);
                     plugin.activeSessionIds.put(playerId, sessionId);
@@ -121,12 +140,11 @@ public class ChatManager {
                         && plugin.activePlayerRequests.get(playerId) == requestToken
                         && plugin.playerHistoryGeneration(playerId) == historyGeneration
                         && Objects.equals(plugin.activeSessionIds.get(playerId), sessionId);
-                McAI.PersonalMode configured = personalMode(mode);
-                var titleSettings = ConversationTitleService.Settings.read(plugin.getConfig());
+
                 boolean nativeTitleRequested = ConversationTitleService.requestsNativeTitle(
                         titleSettings, session.ref(), configured.adapter());
                 ApiAdapter.AdapterResponse response = callPersonalApi(memory, configured, question, mode,
-                        output == null ? null : output::accept, active, nativeTitleRequested, requestToken);
+                        output == null ? null : output::accept, active, nativeTitleRequested, requestToken, requestClient, requestCache);
 
                 if (output != null && output.isClosed()) throw new CancellationException("Player stream closed");
                 requireAccepted(response);
@@ -134,14 +152,14 @@ public class ChatManager {
                 String reasoning = response.reasoning();
                 if (answer == null || answer.isBlank()) throw new IOException("AI returned an empty answer");
 
-                List<ApiAdapter.Message> completedRound = completedRound(configured.provider(), configured.adapter(), question, answer, response);
+                List<ApiAdapter.Message> completedRound = completedRound(replayScope(configured.connection(),configured.provider(),configured.model()), configured.adapter(), question, answer, response);
                 long now = System.currentTimeMillis();
                 List<ConversationHistory.Message> rows = completedRound.stream()
                         .map(message -> new ConversationHistory.Message(message, now)).toList();
                 java.util.concurrent.CompletableFuture<Void> write;
                 synchronized (plugin.playerHistoryLock(playerId)) {
                     ensureActive(playerId, requestToken);
-                    write = plugin.sessions.appendRound(owner, sessionId, rows, configured.provider(), configured.model(), active);
+                    write = plugin.sessions.appendRound(owner, sessionId, rows, configured.provider(), configured.model(), active, audit(configured,mode,charge.refundable));
                 }
                 try {
                     write.join();
@@ -150,11 +168,11 @@ public class ChatManager {
                     plugin.getLogger().log(java.util.logging.Level.WARNING, "Unable to save conversation round", failure);
                     plugin.schedulerAdapter.runTask(player, () -> {
                         if (player.isOnline() && plugin.playerHistoryGeneration(playerId) == historyGeneration) {
-                            PlayerStreamOutput.sendText(plugin, player, "answer-label", answer, ChatColor.WHITE);
-                            player.sendMessage(plugin.languageManager.get(player, "session-save-failed"));
+                            PlayerStreamOutput.sendText(requestLanguage, player, "answer-label", answer, ChatColor.WHITE);
+                            player.sendMessage(requestLanguage.get(player, "session-save-failed"));
                         }
                     });
-                    if (output != null) plugin.schedulerAdapter.runTask(player, () -> output.fail(plugin.languageManager.get(player, "session-save-failed")));
+                    if (output != null) plugin.schedulerAdapter.runTask(player, () -> output.fail(requestLanguage.get(player, "session-save-failed")));
                     return;
                 }
                 synchronized (plugin.playerHistoryLock(playerId)) {
@@ -163,47 +181,47 @@ public class ChatManager {
                     plugin.conversationMemories.put(playerId, memory);
                 }
                 title = claimTitle(owner, session.ref(), question, titleSettings);
-                generateTitle(title, titleSettings, configured, question, answer, nativeTitleRequested, response.generatedTitle());
+                generateTitle(title, titleSettings, configured, question, answer, nativeTitleRequested, response.generatedTitle(), requestClient);
                 titleScheduled = true;
                 String displayAnswer = answer;
-                if (plugin.historyMode == ConversationHistory.Mode.ACCUMULATE) {
+                if (requestHistoryMode == ConversationHistory.Mode.ACCUMULATE) {
                     int roundLimit = maxHist;
                     int roundCount = Math.min(roundLimit, memory.roundCount());
                     displayAnswer += " (" + roundCount + "/" + roundLimit + ")";
                 }
 
 
-                if (plugin.logToConsole) {
-                    plugin.getLogger().info("[" + plugin.languageManager.get("log-response-prefix")
+                if (requestConfig.getBoolean("ai.personal.console.log-to-console",false)) {
+                    plugin.getLogger().info("[" + requestLanguage.get("log-response-prefix")
                             + "] -> " + playerName + ": " + redactLog(ChatColor.stripColor(answer)));
                 }
 
                 ensureActive(playerId, requestToken);
                 if (output != null) {
-                    output.finish(displayAnswer, displaysThinking(mode) ? reasoning : null);
+                    output.finish(displayAnswer, !"none".equals(configured.display()) ? reasoning : null);
                 } else {
                     final String finalReasoning = reasoning;
                     final String finalAnswer = displayAnswer;
                     plugin.schedulerAdapter.runTask(player, () -> {
                         if (!player.isOnline() || plugin.playerHistoryGeneration(playerId) != historyGeneration) return;
-                        if (configured.thinking() && displaysThinking(mode) && finalReasoning != null && !finalReasoning.isBlank()) {
-                            plugin.soundManager.playReasoningDone(player);
-                            PlayerStreamOutput.sendText(plugin, player,
+                        if (!"none".equals(configured.display()) && finalReasoning != null && !finalReasoning.isBlank()) {
+                            requestSounds.playReasoningDone(player);
+                            PlayerStreamOutput.sendText(requestLanguage, player,
                                     "reasoning-summary-label", finalReasoning, ChatColor.GRAY);
                             plugin.schedulerAdapter.runTaskLater(player, () -> {
                                 if (!player.isOnline() || plugin.playerHistoryGeneration(playerId) != historyGeneration) return;
-                                plugin.soundManager.playAnswer(player);
-                                PlayerStreamOutput.sendText(plugin, player,
+                                requestSounds.playAnswer(player);
+                                PlayerStreamOutput.sendText(requestLanguage, player,
                                         "answer-label", finalAnswer, ChatColor.WHITE);
-                            }, Math.max(0, plugin.thinkDelayTicks));
+                            }, Math.max(0, requestConfig.getInt("ai.personal.streaming.answer-delay-ticks",20)));
                         } else {
-                            plugin.soundManager.playAnswer(player);
-                            PlayerStreamOutput.sendText(plugin, player,
+                            requestSounds.playAnswer(player);
+                            PlayerStreamOutput.sendText(requestLanguage, player,
                                     "answer-label", finalAnswer, ChatColor.WHITE);
                         }
                     });
                 }
-                if (plugin.historyMode == ConversationHistory.Mode.ACCUMULATE && memory.capped()) {
+                if (requestHistoryMode == ConversationHistory.Mode.ACCUMULATE && memory.capped()) {
                     plugin.schedulerAdapter.runTask(player, () -> {
                         if (player.isOnline() && plugin.playerHistoryGeneration(playerId) == historyGeneration) plugin.openNextRoundPrompt(player);
                     });
@@ -212,7 +230,7 @@ public class ChatManager {
                 if (requestToken.claimRefund(e)) economyManager.refundPoints(charge, modeCostFinal);
 
                 if (!requestToken.cancelled() && !(e instanceof CancellationException)) {
-                    plugin.getLogger().warning(plugin.languageManager.get(
+                    plugin.getLogger().warning(requestLanguage.get(
                             "log-api-request-exception", "error", e.getClass().getSimpleName()));
                     plugin.schedulerAdapter.runTask(player, () -> {
                         if (!player.isOnline() || plugin.playerHistoryGeneration(playerId) != historyGeneration) return;
@@ -256,9 +274,11 @@ public class ChatManager {
     String redactLog(String text) {
         if (text == null) return "";
         String safe = text;
-        for (String provider : List.of("deepseek", "openai", "anthropic", "gemini")) {
-            String key = plugin.getConfig().getString("ai.adapters." + provider + ".api-key", "");
-            if (key != null && !key.isBlank()) safe = safe.replace(key, "[REDACTED]");
+        var adapters=plugin.getConfig().getConfigurationSection("ai.adapters");
+        for(String provider:adapters.getKeys(false)) {
+            String key=adapters.getString(provider+".api-key",""); if(!key.isBlank()) safe=safe.replace(key,"[REDACTED]");
+            var headers=adapters.getConfigurationSection(provider+".headers");
+            if(headers!=null) for(String name:headers.getKeys(false)) {String value=headers.getString(name,"");if(!value.isBlank())safe=safe.replace(value,"[REDACTED]");}
         }
         return redactCredentials(safe);
     }
@@ -276,7 +296,7 @@ public class ChatManager {
 
     static void logCacheUsage(org.bukkit.configuration.ConfigurationSection config, ApiAdapter.CacheUsage usage,
                               java.util.function.BiFunction<String, String[], String> localize, Consumer<String> logger) {
-        if (!config.getBoolean("ai.adapters.request.log-cache-usage", true)) return;
+        if (!config.getBoolean("ai.request.log-cache-usage", true)) return;
         if (usage == null) {
             logger.accept(localize.apply("log-cache-unreported", new String[0]));
             return;
@@ -344,12 +364,18 @@ public class ChatManager {
         consoleRequest.set(null);
     }
 
-    public void askConsole(String question, boolean isPro, boolean isThinking) {
+    public void askConsole(String question, String mode) {
         if (!personalEnabled()) {
             plugin.getLogger().warning(ChatColor.stripColor(plugin.languageManager.get("personal-ai-disabled")));
             return;
         }
-        String mode = (isPro ? "pro" : "normal") + (isThinking ? "_think" : "");
+        final var consoleGeneration=plugin.runtime;
+        final var consoleConfigured=personalMode(mode);
+        final var consoleConfig=consoleConfigured.configuration();
+        final var consoleMode = historyMode(consoleConfig);
+        final int consoleRounds=consoleConfig.getInt("ai.personal.console.max-context-rounds",30);
+        final var consoleClient=plugin.getHttpClient();
+        final var consoleCache=consoleGeneration!=null&&consoleGeneration.cache!=null?consoleGeneration.cache:plugin.geminiCachedContentManager;
         Object token = new Object();
         if (!consoleRequest.compareAndSet(null, token)) {
             plugin.getLogger().warning(plugin.languageManager.get("stream-busy"));
@@ -363,28 +389,28 @@ public class ChatManager {
                 try {
                     ConversationOwner owner = ConversationOwner.console();
                     var session = plugin.sessions.loadActiveSession(owner).join();
-                    var configured = personalMode(mode);
-                    var memory = ConversationHistory.fromMessages(plugin.historyMode, plugin.consoleMaxHistory, session.messages());
+                    var configured = consoleConfigured;
+                    var memory = ConversationHistory.fromMessages(consoleMode, consoleRounds, session.messages());
                     if (!memory.canAddRound()) {
                         plugin.getLogger().warning(plugin.languageManager.get("console-round-limit-reached",
-                                "limit", String.valueOf(plugin.consoleMaxHistory)));
+                                "limit", String.valueOf(consoleRounds)));
                         return;
                     }
                     if (!active.getAsBoolean()) return;
-                    var titleSettings = ConversationTitleService.Settings.read(plugin.getConfig());
+                    var titleSettings = ConversationTitleService.Settings.read(consoleConfig);
                     boolean nativeTitleRequested = ConversationTitleService.requestsNativeTitle(
                             titleSettings, session.ref(), configured.adapter());
-                    var response = callPersonalApi(memory, configured, question, mode, null, active, nativeTitleRequested, new RequestLifecycle());
+                    var response = callPersonalApi(memory, configured, question, mode, null, active, nativeTitleRequested, new RequestLifecycle(), consoleClient, consoleCache);
                     requireAccepted(response);
                     String answer = visibleContent(response);
                     if (answer == null || answer.isBlank()) throw new IOException("AI returned an empty answer");
                     long now = System.currentTimeMillis();
-                    var round = completedRound(configured.provider(), configured.adapter(), question, answer, response).stream()
+                    var round = completedRound(replayScope(configured.connection(),configured.provider(),configured.model()), configured.adapter(), question, answer, response).stream()
                             .map(message -> new ConversationHistory.Message(message, now)).toList();
                     plugin.sessions.appendRound(owner, session.ref().id(), round,
-                            configured.provider(), configured.model(), active).join();
+                            configured.provider(), configured.model(), active,audit(configured,mode,0)).join();
                     title = claimTitle(owner, session.ref(), question, titleSettings);
-                    generateTitle(title, titleSettings, configured, question, answer, nativeTitleRequested, response.generatedTitle());
+                    generateTitle(title, titleSettings, configured, question, answer, nativeTitleRequested, response.generatedTitle(), consoleClient);
                     titleScheduled = true;
                     if (active.getAsBoolean()) {
                         plugin.getLogger().info("[" + plugin.languageManager.get("log-console-answer-prefix") + "] "
@@ -405,30 +431,74 @@ public class ChatManager {
     }
 
     private McAI.PersonalMode personalMode(String mode) {
-        boolean pro = mode.startsWith("pro");
-        boolean thinking = mode.endsWith("_think");
-        String key = pro ? (thinking ? "advanced-thinking" : "advanced")
-                : (thinking ? "normal-thinking" : "normal");
-        McAI.PersonalMode selected = plugin.personalModes.get(key);
-        if (selected == null) throw new IllegalStateException("Missing personal mode: " + key);
-        return selected;
-    }
-
-    private boolean displaysThinking(String mode) {
-        return !"none".equals(personalMode(mode).display());
+        var selected=plugin.requestModes().get(mode); if(selected==null)throw new IllegalArgumentException("Unknown group/option: "+mode);return selected;
     }
 
     ConversationHistory conversationMemory(UUID userId, int maxRounds) {
         synchronized (plugin.playerHistoryLock(userId)) {
-        return plugin.conversationMemories.computeIfAbsent(userId, id -> {
-            return new ConversationHistory(plugin.historyMode, Math.max(0, maxRounds));
-        });
+            var player = plugin.getServer().getPlayer(userId);
+            var generation = plugin.runtime;
+            if (player != null && generation != null) {
+                var policy = PrivateConversationPolicy.resolve(generation, generation.plan(player::hasPermission));
+                var current = plugin.conversationMemories.get(userId);
+                if (current != null && current.mode() == policy.mode() && current.maxRounds() == policy.rounds()) {
+                    return current;
+                }
+                // UI-only cache. The request worker restores the complete database session.
+                var memory = new ConversationHistory(policy.mode(), policy.rounds());
+                plugin.conversationMemories.put(userId, memory);
+                return memory;
+            }
+            return plugin.conversationMemories.computeIfAbsent(userId, id -> {
+                var config = plugin.getConfig();
+                var mode = historyMode(config);
+                int rounds = Math.max(0, maxRounds);
+                return new ConversationHistory(mode, rounds);
+            });
         }
     }
 
+    private static ConversationHistory.Mode historyMode(org.bukkit.configuration.ConfigurationSection config) {
+        return "accumulate".equals(config.getString("ai.sessions.context.mode", "sliding"))
+                ? ConversationHistory.Mode.ACCUMULATE
+                : ConversationHistory.Mode.SLIDING;
+    }
+
+    static ConversationRepository.Audit audit(McAI.PersonalMode configured,String key,int charged) {
+        String[] parts=key.split("/",2);
+        var source=com.google.gson.JsonParser.parseString(configured.nativeParameters()==null?"{}":configured.nativeParameters()).getAsJsonObject();
+        var safe=safeAuditParameters(source);
+        return new ConversationRepository.Audit(parts[0],parts.length>1?parts[1]:"",configured.provider(),configured.adapter().protocolId(),configured.model(),configured.version(),configured.cost(),charged,safe.toString());
+    }
+    static com.google.gson.JsonObject safeAuditParameters(com.google.gson.JsonObject source) {
+        var safe=new com.google.gson.JsonObject();
+        // Allowlist only recognized nonsecret controls; arbitrary extensions and headers are excluded.
+        for(String field:List.of("thinking","reasoning","reasoning_effort","output_config","max_tokens","max_completion_tokens","max_output_tokens","generationConfig"))
+            if(source.has(field))copyAuditControl(safe,field,source.get(field));
+        return safe;
+    }
+    private static void copyAuditControl(com.google.gson.JsonObject target,String field,com.google.gson.JsonElement value) {
+        if(value.isJsonObject()) {
+            var child=new com.google.gson.JsonObject();
+            for(String key:List.of("type","effort","summary","budget_tokens","display","thinkingConfig","thinkingBudget","thinkingLevel","includeThoughts","maxOutputTokens"))
+                if(value.getAsJsonObject().has(key))copyAuditControl(child,key,value.getAsJsonObject().get(key));
+            target.add(field,child);
+        } else if(value.isJsonPrimitive())target.add(field,value.deepCopy());
+    }
+
+    static String replayScope(RuntimeConfiguration.Connection connection,String id,String model) {
+        if(connection==null)return replayScope(id,model);
+        try {
+            var digest=java.security.MessageDigest.getInstance("SHA-256");
+            String identity=connection.base()+"\n"+connection.protocol()+"\n"+connection.version();
+            return id+"#"+java.util.HexFormat.of().formatHex(digest.digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8)))+"@"+model;
+        } catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
+    }
+    static String replayScope(String connection,String model) {return connection+"@"+model;}
+
     static List<ApiAdapter.Message> completedRound(String provider, ApiAdapter adapter, String question,
             String answer, ApiAdapter.AdapterResponse response) {
-        String normalized = provider.toLowerCase(Locale.ROOT);
+        String normalized = provider;
         String protocol = adapter.protocolId();
         return List.of(new ApiAdapter.Message("user", question, "text", null, normalized, protocol, "{}"),
                 new ApiAdapter.Message("assistant", answer, "text", null, normalized, protocol, response.providerMetadataJson()));
@@ -441,37 +511,37 @@ public class ChatManager {
     }
 
     private void generateTitle(ConversationTitleService.Claim claim, ConversationTitleService.Settings settings,
-            McAI.PersonalMode mode, String question, String answer, boolean nativeTitleRequested, String nativeTitle) {
+            McAI.PersonalMode mode, String question, String answer, boolean nativeTitleRequested, String nativeTitle,HttpClient acceptedClient) {
         if (claim == null) return;
         plugin.titles.generate(claim, settings, new ConversationTitleService.Target(
-                mode.provider(), mode.adapter(), mode.baseUrl(), mode.apiKey(), mode.model()),
-                question, answer, nativeTitleRequested, nativeTitle);
+                mode.provider(), mode.adapter(), mode.baseUrl(), mode.apiKey(), mode.model(),mode.connection()),
+                question, answer, nativeTitleRequested, nativeTitle,acceptedClient);
     }
 
     private ApiAdapter.AdapterResponse callPersonalApi(ConversationHistory memory, McAI.PersonalMode configured,
             String question, String mode, Consumer<AiStreamClient.Delta> streamListener,
-            java.util.function.BooleanSupplier active, boolean titleEnabled, RequestLifecycle lifecycle) throws Exception {
+            java.util.function.BooleanSupplier active, boolean titleEnabled, RequestLifecycle lifecycle, HttpClient requestClient, GeminiCachedContentManager requestCache) throws Exception {
         ApiRequestProfile profile = new ApiRequestProfile(configured.provider(), configured.adapter(),
                 configured.apiKey(), configured.baseUrl(), configured.model(), configured.maxTokens(),
-                plugin.getConfig().getString("ai.personal.prompt.system", ""), configured.thinking(),
+                configured.configuration().getString("ai.personal.prompt.system", ""), configured.thinking(),
                 configured.strengthType(), configured.thinkingBudget(), configured.reasoningEffort(),
-                plugin.getConfig().getDouble("ai.adapters.request.temperature", 0.7),
-                plugin.getConfig().getDouble("ai.adapters.request.top-p", 1.0),
-                plugin.getConfig().getInt("ai.adapters.request.timeout-seconds", 120),
-                plugin.getConfig().getInt("ai.adapters.request.max-retries", 1),
-                plugin.getConfig().getBoolean("ai.adapters.request.streaming", true)
-                        && plugin.getConfig().getBoolean("ai.personal.streaming.enabled", true),
-                plugin.getConfig().getBoolean("ai.adapters.gemini.generate-content.cached-content.enabled", false),
-                configured.thinking() && "summary".equals(configured.display()), configured.display());
+                configured.configuration().getDouble("ai.request.temperature", 0.7),
+                configured.configuration().getDouble("ai.request.top-p", 1.0),
+                configured.configuration().getInt("ai.request.timeout-seconds", 120),
+                configured.configuration().getInt("ai.request.max-retries", 1),
+                configured.configuration().getBoolean("ai.request.streaming", true)
+                        && configured.configuration().getBoolean("ai.personal.streaming.enabled", true),
+                configured.configuration().getBoolean("ai.adapters."+configured.provider()+".generate-content.cached-content.enabled", false),
+                "summary".equals(configured.display()), configured.display(),configured.nativeParameters(),configured.connection());
         Consumer<AiStreamClient.Delta> filtered = streamListener == null ? null : delta -> {
-            if (delta.type() == AiStreamClient.EventType.FINAL_ANSWER || displaysThinking(mode)
+            if (delta.type() == AiStreamClient.EventType.FINAL_ANSWER || !"none".equals(configured.display())
                     && ("summary".equals(configured.display()) && delta.type() == AiStreamClient.EventType.OPENAI_REASONING_SUMMARY
                     || "summary".equals(configured.display()) && delta.type() == AiStreamClient.EventType.GEMINI_THOUGHT_SUMMARY
-                    || "reasoning".equals(configured.display()) && delta.type() == AiStreamClient.EventType.DEEPSEEK_REASONING
+                    || "reasoning".equals(configured.display()) && (delta.type() == AiStreamClient.EventType.DEEPSEEK_REASONING || delta.type() == AiStreamClient.EventType.RAW_REASONING)
                     || "summary".equals(configured.display()) && delta.type() == AiStreamClient.EventType.ANTHROPIC_THINKING))
                 streamListener.accept(delta);
         };
-        return callApi(profile, memory, question, filtered, active, titleEnabled, lifecycle);
+        return callApi(profile, memory, question, filtered, active, titleEnabled, lifecycle,requestClient,requestCache);
     }
 
     /** Immutable session-specific settings; transport/retry/sampling settings remain shared. */
@@ -479,7 +549,14 @@ public class ChatManager {
             String model, int maxTokens, String systemPrompt, boolean thinkingEnabled, String strengthType,
             int thinkingBudget, String reasoningEffort, double temperature, double topP,
             int timeoutSeconds, int maxRetries, boolean streamingEnabled,
-            boolean geminiCacheEnabled, boolean includeThoughts, String display) {}
+            boolean geminiCacheEnabled, boolean includeThoughts, String display, String nativeParameters, RuntimeConfiguration.Connection connection) {
+        ApiRequestProfile(String providerName, ApiAdapter adapter, String apiKey, String baseUrl,String model,int maxTokens,String systemPrompt,boolean thinkingEnabled,String strengthType,int thinkingBudget,String reasoningEffort,double temperature,double topP,int timeoutSeconds,int maxRetries,boolean streamingEnabled,boolean geminiCacheEnabled,boolean includeThoughts,String display,String nativeParameters) {
+            this(providerName,adapter,apiKey,baseUrl,model,maxTokens,systemPrompt,thinkingEnabled,strengthType,thinkingBudget,reasoningEffort,temperature,topP,timeoutSeconds,maxRetries,streamingEnabled,geminiCacheEnabled,includeThoughts,display,nativeParameters,null);
+        }
+        ApiRequestProfile(String providerName, ApiAdapter adapter, String apiKey, String baseUrl,String model,int maxTokens,String systemPrompt,boolean thinkingEnabled,String strengthType,int thinkingBudget,String reasoningEffort,double temperature,double topP,int timeoutSeconds,int maxRetries,boolean streamingEnabled,boolean geminiCacheEnabled,boolean includeThoughts,String display) {
+            this(providerName,adapter,apiKey,baseUrl,model,maxTokens,systemPrompt,thinkingEnabled,strengthType,thinkingBudget,reasoningEffort,temperature,topP,timeoutSeconds,maxRetries,streamingEnabled,geminiCacheEnabled,includeThoughts,display,null,null);
+        }
+    }
 
     ApiAdapter.AdapterResponse callApi(ApiRequestProfile profile, ConversationHistory memory,
             String question, Consumer<AiStreamClient.Delta> streamListener,
@@ -490,6 +567,13 @@ public class ChatManager {
     ApiAdapter.AdapterResponse callApi(ApiRequestProfile profile, ConversationHistory memory,
             String question, Consumer<AiStreamClient.Delta> streamListener,
             java.util.function.BooleanSupplier active, boolean titleEnabled, RequestLifecycle lifecycle) throws Exception {
+        var generation=plugin.runtime;
+        return callApi(profile,memory,question,streamListener,active,titleEnabled,lifecycle,plugin.getHttpClient(),generation!=null&&generation.cache!=null?generation.cache:plugin.geminiCachedContentManager);
+    }
+    ApiAdapter.AdapterResponse callApi(ApiRequestProfile profile, ConversationHistory memory,
+            String question, Consumer<AiStreamClient.Delta> streamListener,
+            java.util.function.BooleanSupplier active, boolean titleEnabled, RequestLifecycle lifecycle,
+            HttpClient client, GeminiCachedContentManager cache) throws Exception {
         ApiAdapter adapter = profile.adapter();
         String apiBaseUrl = profile.baseUrl();
         String apiKey = profile.apiKey();
@@ -497,36 +581,39 @@ public class ChatManager {
         List<ApiAdapter.Message> apiMessages = new ArrayList<>();
         apiMessages.add(new ApiAdapter.Message("system", profile.systemPrompt()));
 
-        memory.promptMessages().stream().map(message -> ProviderMetadataFilter.filter(message, profile.providerName(), adapter.protocolId())).forEach(apiMessages::add);
+        memory.promptMessages().stream().map(message -> {
+            var filtered=ProviderMetadataFilter.filter(message,replayScope(profile.connection(),profile.providerName(),profile.model()),adapter.protocolId());
+            String canonical=switch(adapter.protocolId()){case "responses"->"openai";case "messages"->"anthropic";case "generate-content"->"gemini";default->adapter instanceof cn.xiaobingkuai123.mcai.adapter.DeepSeekAdapter?"deepseek":"openai";};
+            return new ApiAdapter.Message(filtered.role(),filtered.content(),filtered.blockType(),filtered.signature(),canonical,adapter.protocolId(),filtered.providerMetadataJson());
+        }).forEach(apiMessages::add);
         apiMessages.add(new ApiAdapter.Message("user", question));
 
         String cachedContent = null;
         if (profile.geminiCacheEnabled() && adapter instanceof cn.xiaobingkuai123.mcai.adapter.GeminiAdapter
-                && plugin.geminiCachedContentManager != null && apiMessages.size() > 1) {
-            cachedContent = plugin.geminiCachedContentManager.getOrCreate(apiBaseUrl, apiKey, model,
-                    apiMessages.subList(0, apiMessages.size() - 1));
+                && cache != null && apiMessages.size() > 1) {
+            cachedContent = cache.getOrCreate(apiBaseUrl, apiKey, model,
+                    apiMessages.subList(0, apiMessages.size() - 1),profile.connection());
         }
         ApiRequestOptions options = new ApiRequestOptions(profile.temperature(), profile.topP(), profile.maxTokens(),
                 profile.timeoutSeconds(), profile.maxRetries(),
                 streamListener != null && profile.streamingEnabled(),
-                profile.thinkingEnabled(), profile.thinkingBudget(), profile.reasoningEffort(), cachedContent, profile.includeThoughts(), profile.display(), titleEnabled);
-        java.net.http.HttpClient client = plugin.getHttpClient();
+                profile.thinkingEnabled(), profile.thinkingBudget(), profile.reasoningEffort(), cachedContent, profile.includeThoughts(), profile.display(), titleEnabled,profile.nativeParameters());
         if (client == null) throw new CancellationException("Plugin is shutting down");
         var emitted = new java.util.concurrent.atomic.AtomicBoolean();
         Consumer<AiStreamClient.Delta> observed = streamListener == null ? null : delta -> { emitted.set(true); streamListener.accept(delta); };
         GeminiCachedContentManager.CachedOperation<ApiAdapter.AdapterResponse> operation = resource -> {
             ApiRequestOptions attempt = new ApiRequestOptions(options.temperature(), options.topP(), options.maxTokens(),
                     options.timeoutSeconds(), options.maxRetries(), options.streaming(), options.thinkingEnabled(),
-                    options.thinkingBudget(), options.reasoningEffort(), resource, options.includeThoughts(), options.display(), options.titleEnabled());
-            HttpRequest request = adapter.buildRequest(apiBaseUrl, apiKey, model, apiMessages, attempt);
+                    options.thinkingBudget(), options.reasoningEffort(), resource, options.includeThoughts(), options.display(), options.titleEnabled(),options.nativeParameters());
+            HttpRequest request = RequestAuthentication.apply(adapter.buildRequest(apiBaseUrl, apiKey, model, apiMessages, attempt),profile.connection());
             if (!active.getAsBoolean()) throw new CancellationException("AI request cancelled");
             lifecycle.submit();
             try {
                 var response = adapter instanceof cn.xiaobingkuai123.mcai.adapter.GeminiAdapter gemini
                         ? GeminiContinuation.run(attempt.maxTokens(), attempt.timeoutSeconds(), lifecycle, active,
                                 (token, remaining, listener) -> executeRequest(client, adapter,
-                                        token == null ? request : gemini.buildRequest(apiBaseUrl, apiKey, model,
-                                                apiMessages, attempt, token, remaining),
+                                        token == null ? request : RequestAuthentication.apply(gemini.buildRequest(apiBaseUrl, apiKey, model,
+                                                apiMessages, attempt, token, remaining),profile.connection()),
                                         attempt, listener, active, lifecycle), observed)
                         : executeRequest(client, adapter, request, attempt, observed, active, lifecycle);
                 lifecycle.complete(response);
@@ -536,7 +623,7 @@ public class ChatManager {
             }
         };
         return cachedContent == null ? operation.run(null)
-                : plugin.geminiCachedContentManager.withFallback(cachedContent, operation, emitted::get);
+                : cache.withFallback(cachedContent, operation, emitted::get);
     }
 
     private ApiAdapter.AdapterResponse executeRequest(HttpClient client, ApiAdapter adapter, HttpRequest request,

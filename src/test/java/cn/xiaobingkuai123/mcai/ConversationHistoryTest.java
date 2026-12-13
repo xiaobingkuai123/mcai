@@ -50,6 +50,27 @@ class ConversationHistoryTest {
         h.addRound(blocks); assertEquals(blocks,ConversationHistory.fromMessages(ConversationHistory.Mode.SLIDING,3,h.persistedMessages()).promptMessages());
     }
 
+    @Test void fullDatabaseRestorationRejectsAccumulateAfterSlidingAndLoweredLimit(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) {
+        var owner=ConversationOwner.console();
+        try(var sessions=new ConversationRepository(directory.toFile())) {
+            long id=sessions.getActiveConversation(owner).join().id();
+            for(int i=0;i<4;i++)sessions.appendRound(owner,id,List.of(new ConversationHistory.Message("user","q"+i,i),new ConversationHistory.Message("assistant","a"+i,i)),"c","m").join();
+            var full=sessions.loadActiveSession(owner).join();
+            var sliding=new PrivateConversationPolicy(1,"plan",ConversationHistory.Mode.SLIDING,1);
+            assertEquals(1,sliding.restore(full.messages()).roundCount());
+            assertTrue(sliding.canStart(full));
+            for(int limit:List.of(0,1,3,4)) {
+                var accumulate=new PrivateConversationPolicy(2,"plan",ConversationHistory.Mode.ACCUMULATE,limit);
+                assertFalse(accumulate.canStart(full));
+                assertFalse(accumulate.canStart(sessions.loadActiveSession(owner).join()));
+                sessions.setActiveConversation(owner,id).join();
+                assertFalse(accumulate.canStart(sessions.loadActiveSession(owner).join()));
+            }
+            assertEquals(8,sessions.loadMessages(owner,id).join().size());
+            assertTrue(new PrivateConversationPolicy(3,"plan",ConversationHistory.Mode.SLIDING,0).canStart(full));
+        }
+    }
+
     private static McAI isolatedPlugin() throws Exception {
         var field=sun.misc.Unsafe.class.getDeclaredField("theUnsafe"); field.setAccessible(true);
         var plugin=(McAI)((sun.misc.Unsafe)field.get(null)).allocateInstance(McAI.class);
@@ -91,15 +112,48 @@ class ConversationHistoryTest {
             assertSame(current, plugin.activePlayerRequests.get(id));
         }
     }
+    @Test void publicationKeepsOldGenerationCoherentDuringPreparationAndFailure() throws Exception {
+        var plugin=isolatedPlugin();
+        var folder=java.nio.file.Files.createTempDirectory("mcai-publication");
+        var field=org.bukkit.plugin.java.JavaPlugin.class.getDeclaredField("dataFolder");field.setAccessible(true);field.set(plugin,folder.toFile());
+        for(String file:RuntimeConfiguration.FILES){java.nio.file.Files.createDirectories(folder.resolve(file).getParent());java.nio.file.Files.copy(java.nio.file.Path.of("src/main/resources",file),folder.resolve(file));}
+        var good=RuntimeConfiguration.load(folder.toFile(),"config.yml");plugin.applyConfigurationCandidate(good);
+        var old=plugin.runtime;var reached=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
+        var candidate=new org.bukkit.configuration.file.YamlConfiguration() {
+            @Override public String getString(String path,String fallback) {
+                if(path.equals("ai.sessions.title.mode")){reached.countDown();try {if(!release.await(5,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("test timeout");}catch(InterruptedException e){throw new RuntimeException(e);}}
+                return super.getString(path,fallback);
+            }
+        };
+        candidate.loadFromString(good.saveToString());candidate.set("ai.request.timeout-seconds",17);
+        try(var executor=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var task=executor.submit(()->plugin.applyConfigurationCandidate(candidate));
+            assertTrue(reached.await(5,java.util.concurrent.TimeUnit.SECONDS));
+            assertSame(old,plugin.runtime);assertSame(old.http,plugin.getHttpClient());assertSame(good,plugin.getConfig());
+            assertEquals(120,old.requests().values().iterator().next().configuration().getInt("ai.request.timeout-seconds"));
+            release.countDown();task.get(5,java.util.concurrent.TimeUnit.SECONDS);
+        }
+        var next=plugin.runtime;assertEquals(old.version+1,next.version);assertNotSame(old.http,next.http);
+        assertEquals(17,next.requests().values().iterator().next().configuration().getInt("ai.request.timeout-seconds"));
+        assertEquals(120,old.requests().values().iterator().next().configuration().getInt("ai.request.timeout-seconds"));
+        var bad=new org.bukkit.configuration.file.YamlConfiguration();bad.loadFromString(candidate.saveToString());bad.set("ai.sessions.title.max-output-tokens",0);
+        assertThrows(IllegalArgumentException.class,()->plugin.applyConfigurationCandidate(bad));assertSame(next,plugin.runtime);
+        for(var generation=next;generation!=null;generation=generation.previous)generation.cache.close();
+    }
+
     @Test void invalidConfigurationCandidatePreservesAllAcceptedModesAndCache() throws Exception {
         var plugin=isolatedPlugin();
         var good=org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(
                 getClass().getResourceAsStream("/config.yml"),java.nio.charset.StandardCharsets.UTF_8));
+        var folder=java.nio.file.Files.createTempDirectory("mcai-candidate");
+        var field=org.bukkit.plugin.java.JavaPlugin.class.getDeclaredField("dataFolder");field.setAccessible(true);field.set(plugin,folder.toFile());
+        java.nio.file.Files.createDirectories(folder.resolve("gui"));
+        for(String file:java.util.List.of("config.yml","groups.yml","permissions.yml","gui/java.yml","gui/bedrock.yml"))java.nio.file.Files.copy(java.nio.file.Path.of("src/main/resources",file),folder.resolve(file));
         plugin.applyConfigurationCandidate(good);
-        var modes=plugin.personalModes; int timeout=plugin.apiTimeoutSeconds;
+        var modes=plugin.personalModes; int timeout=plugin.getConfig().getInt("ai.request.timeout-seconds");
         var bad=org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(new java.io.StringReader(good.saveToString()));
-        bad.set("ai.personal.modes.advanced-thinking.provider","unknown"); bad.set("ai.adapters.request.timeout-seconds",999);
+        bad.set("ai.adapters.openai.api-type","unknown"); bad.set("ai.request.timeout-seconds",999);
         assertThrows(IllegalArgumentException.class,()->plugin.applyConfigurationCandidate(bad));
-        assertSame(modes,plugin.personalModes); assertSame(good,plugin.getConfig()); assertEquals(timeout,plugin.apiTimeoutSeconds);
+        assertSame(modes,plugin.personalModes); assertSame(good,plugin.getConfig()); assertEquals(timeout,plugin.getConfig().getInt("ai.request.timeout-seconds"));
     }
 }

@@ -8,10 +8,11 @@ public final class ProviderMetadataFilter {
 
     public static ApiAdapter.Message filter(ApiAdapter.Message message, String currentProvider, String currentProtocol) {
         if (currentProvider != null && currentProtocol != null
-                && currentProvider.equalsIgnoreCase(message.provider())
+                && currentProvider.equals(message.provider())
                 && currentProtocol.equalsIgnoreCase(message.protocol())) {
             return message;
         }
-        return new ApiAdapter.Message(message.role(), message.content());
+        boolean opaque=java.util.Set.of("thinking","redacted_thinking","gemini_thought").contains(message.blockType());
+        return new ApiAdapter.Message(message.role(),opaque?"":message.content());
     }
 }

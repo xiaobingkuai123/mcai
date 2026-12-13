@@ -61,7 +61,17 @@ public final class ConversationRepository implements AutoCloseable {
             UNIQUE(conversation_id, sequence),
             FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE)
         """,
-        "CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, sequence)"
+        "CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, sequence)",
+        """
+        CREATE TABLE IF NOT EXISTS round_audits (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL,
+          first_sequence INTEGER NOT NULL, last_sequence INTEGER NOT NULL,
+          group_id TEXT, option_id TEXT, connection_id TEXT NOT NULL, protocol TEXT NOT NULL, model TEXT NOT NULL,
+          config_version INTEGER NOT NULL, listed_points INTEGER NOT NULL, charged_points INTEGER NOT NULL,
+          parameters_json TEXT NOT NULL CHECK(json_valid(parameters_json)), created_at INTEGER NOT NULL,
+          FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+          UNIQUE(conversation_id,first_sequence))
+        """
     };
 
     @FunctionalInterface
@@ -328,6 +338,13 @@ public final class ConversationRepository implements AutoCloseable {
     CompletableFuture<Void> appendRound(ConversationOwner owner, long id,
             List<ConversationHistory.Message> messages, String provider, String model,
             java.util.function.BooleanSupplier stillCurrent) {
+        return appendRound(owner,id,messages,provider,model,stillCurrent,null);
+    }
+
+    record Audit(String group,String option,String connection,String protocol,String model,long version,int listedPoints,int chargedPoints,String parameters) {}
+
+    CompletableFuture<Void> appendRound(ConversationOwner owner,long id,List<ConversationHistory.Message> messages,
+            String provider,String model,java.util.function.BooleanSupplier stillCurrent,Audit audit) {
         List<ConversationHistory.Message> snapshot = List.copyOf(messages);
         return write(db -> {
             ConversationRef current = active(db, owner);
@@ -340,6 +357,7 @@ public final class ConversationRepository implements AutoCloseable {
             }
             long sequence = one(db, "SELECT COALESCE(MAX(sequence),0) FROM messages WHERE conversation_id=?",
                     rs -> rs.getLong(1), id);
+            long firstSequence=sequence+1;
             for (ConversationHistory.Message message : snapshot) {
                 ProviderResponseMetadata.requireWithinLimit(message.providerMetadataJson());
                 update(db, """
@@ -348,10 +366,20 @@ public final class ConversationRepository implements AutoCloseable {
                         """, id, ++sequence, message.role(), message.content(), message.provider(), message.protocol(),
                         metadata(message.providerMetadataJson()), message.blockType(), message.signature(), message.time());
             }
+            if(audit!=null)update(db,"""
+                INSERT INTO round_audits(conversation_id,first_sequence,last_sequence,group_id,option_id,connection_id,
+                  protocol,model,config_version,listed_points,charged_points,parameters_json,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,id,firstSequence,sequence,audit.group(),audit.option(),audit.connection(),audit.protocol(),audit.model(),
+                audit.version(),audit.listedPoints(),audit.chargedPoints(),metadata(audit.parameters()),System.currentTimeMillis());
             update(db, "UPDATE conversations SET updated_at=?, last_provider=?, last_model=? WHERE id=?",
                     System.currentTimeMillis(), provider, model, id);
             return null;
         });
+    }
+
+    CompletableFuture<List<Audit>> audits(ConversationOwner owner,long id) {
+        return submit(db->{require(db,owner,id);return all(db,"SELECT * FROM round_audits WHERE conversation_id=? ORDER BY first_sequence",r->new Audit(r.getString("group_id"),r.getString("option_id"),r.getString("connection_id"),r.getString("protocol"),r.getString("model"),r.getLong("config_version"),r.getInt("listed_points"),r.getInt("charged_points"),r.getString("parameters_json")),id);});
     }
 
     private static void recoverTitles(Connection db) throws SQLException {

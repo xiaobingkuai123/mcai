@@ -1,0 +1,216 @@
+# --------------------------------
+# McAI 基岩版表单配置
+#
+# 通过 Floodgate 识别的基岩版玩家使用的表单显示。
+# 表单文档：https://geysermc.org/wiki/geyser/forms/
+#
+# 项目：https://github.com/xiaobingkuai123/mcai
+# --------------------------------
+# 菜单显示配置；不会更改 groups.yml 的费用或 permissions.yml 的访问规则。
+# 文本支持 lang:消息键 和 text:字面文本；运行时占位符仅在对应菜单提供时可用。
+# 常用占位符：{name}、{description}、{cost}、{thinking}、{display}、{model}、{points}、{session}、{page}、{pages}。
+# 覆盖从默认值、菜单类别、类别按钮、导航项、组、组选项到指定菜单及其按钮，后者优先。
+# 可选 groups.<组ID>.options.<选项ID> 仅覆盖该选项的显示。
+# options-<组ID> 可在 menus 下覆盖指定组的选项菜单。
+menus:
+  # 主菜单按钮；buttons 中的键对应现有操作，添加显示项不会注册新命令。
+  main:
+    # 菜单标题，支持 lang: 和 text: 前缀。
+    title: lang:bedrock-main-title
+    # 每页内容数量，0 显示全部；导航按钮不计入此数量。
+    page-size: 8
+    # 按钮文字使用 text；可选 image: {type: path, value: textures/items/book_normal.png}。
+    # 图片 type 可为 path、url、none；path 为客户端资源路径，url 为图片地址。
+    buttons:
+      chat:
+        text: lang:gui-normal-btn
+        name: lang:gui-normal-btn
+        image: {type: path, value: textures/items/paper}
+      sessions:
+        image: {type: path, value: textures/items/book_normal}
+      new-session:
+        image: {type: path, value: textures/items/book_writable}
+      buy:
+        image: {type: path, value: textures/items/gold_ingot}
+      server:
+        image: {type: path, value: textures/items/compass}
+    # 主菜单是否直接列出可访问的 AI 组。
+    button-order: [chat, sessions, new-session, buy, server]
+    direct-groups: false
+  # AI 组列表的显示设置。
+  groups:
+    image: {type: path, value: textures/items/book_normal}
+    title: text:AI 组 {page}/{pages}
+    # 每页内容数量，0 显示全部；导航按钮不占内容分页容量。
+    page-size: 8
+    lore:
+    - '{description}'
+  # 组选项列表的显示设置。
+  options:
+    text: "{name}\n费用：{cost}"
+    image: {type: path, value: textures/items/enchanted_book}
+    # 每页内容数量，0 显示全部；导航按钮不占内容分页容量。
+    page-size: 8
+    lore:
+    - '{description}'
+    - '费用：{cost}'
+    - '思考：{thinking}'
+    - '会话：{session}'
+  # 会话列表的显示设置。
+  sessions-list:
+    # 每页内容数量，0 显示全部；导航按钮不占内容分页容量。
+    page-size: 8
+    buttons: {}
+  # 会话详情的显示设置。
+  sessions-detail:
+    # 每页内容数量，0 显示全部；导航按钮不占内容分页容量。
+    page-size: 8
+    buttons: {}
+  # 会话消息的显示设置。
+  sessions-messages:
+    # 每页内容数量，0 显示全部；导航按钮不占内容分页容量。
+    page-size: 8
+    buttons: {}
+  # 其他会话的显示设置。
+  sessions-other:
+    # 每页内容数量，0 显示全部；导航按钮不占内容分页容量。
+    page-size: 8
+    buttons: {}
+  # 公共 AI 操作的显示设置。
+  public-decision:
+    # 每页内容数量，0 显示全部；导航按钮不占内容分页容量。
+    page-size: 8
+    buttons: {}
+  # 清空确认的显示设置。
+  clear-confirm:
+    # 每页内容数量，0 显示全部；导航按钮不占内容分页容量。
+    page-size: 8
+    buttons: {}
+  # 轮数上限提示的显示设置。
+  round-limit:
+    # 每页内容数量，0 显示全部；导航按钮不占内容分页容量。
+    page-size: 8
+    buttons: {}
+  # 积分购买的显示设置。
+  purchase:
+    # 每页内容数量，0 显示全部；导航按钮不占内容分页容量。
+    page-size: 8
+    buttons: {}
+  # 购买确认的显示设置。
+  purchase-confirm:
+    # 每页内容数量，0 显示全部；导航按钮不占内容分页容量。
+    page-size: 8
+    buttons: {}
+# 私人聊天输入表单；title、label、placeholder 分别设置标题、输入标签和占位提示。
+  sessions-server:
+    page-size: 8
+    buttons: {}
+  sessions-delete-confirm:
+    page-size: 8
+    buttons: {}
+  sessions-clear-confirm:
+    page-size: 8
+    buttons: {}
+  sessions-message-part:
+    page-size: 8
+    buttons: {}
+  sessions-book-volumes:
+    page-size: 8
+    buttons: {}
+
+input:
+  title: lang:bedrock-chat-title
+  label: lang:bedrock-chat-input
+  placeholder: lang:bedrock-chat-placeholder
+# 分页与返回按钮显示，可通过 previous、next、back、close 覆盖相应按钮。
+
+navigation:
+  previous:
+    image: {type: path, value: textures/items/arrow}
+    text: lang:gui-session-prev
+  next:
+    image: {type: path, value: textures/items/arrow}
+    text: lang:gui-session-next
+  back:
+    image: {type: path, value: textures/items/arrow}
+    text: lang:gui-session-back
+  close:
+    text: text:关闭
+    image:
+      type: none
+      value: ''
+# 所有菜单的默认显示和点击音配置。局部配置覆盖默认值，映射递归合并，列表整体替换。
+defaults:
+  empty-text: lang:gui-session-empty
+  # 点击音支持 enabled、sound、volume、pitch；enabled: false 关闭，仍受 config.yml 的音效总开关和乘数控制。
+  click-sound:
+    enabled: true
+    sound: UI_BUTTON_CLICK
+    volume: 0.4
+    pitch: 1.2
+# 购买数量输入表单；输入仍受权限方案中的购买范围和每日上限约束。
+purchase-input:
+  title: lang:bedrock-buy-title
+  label: lang:bedrock-buy-input
+  placeholder: lang:bedrock-buy-placeholder
+
+# 默认动作外观；菜单和按钮配置优先。
+buttons:
+  session-entry:
+    image: {type: path, value: textures/items/book_normal}
+  information:
+    image: {type: path, value: textures/items/book_normal}
+  user-message:
+    image: {type: path, value: textures/items/paper}
+  assistant-message:
+    image: {type: path, value: textures/items/book_writable}
+  gui-session-continue:
+    image: {type: path, value: textures/blocks/wool_colored_lime}
+  gui-session-view:
+    image: {type: path, value: textures/items/book_normal}
+  gui-session-rename:
+    image: {type: path, value: textures/items/name_tag}
+  gui-session-delete:
+    image: {type: path, value: textures/blocks/barrier}
+  gui-session-clear-all:
+    image: {type: path, value: textures/blocks/tnt_side}
+  gui-new-session-btn:
+    image: {type: path, value: textures/items/book_writable}
+  gui-session-public-ai:
+    image: {type: path, value: textures/blocks/beacon}
+  gui-session-console:
+    image: {type: path, value: textures/blocks/command_block_front}
+  clear-confirm-yes:
+    image: {type: path, value: textures/blocks/wool_colored_lime}
+  clear-confirm-no:
+    image: {type: path, value: textures/blocks/wool_colored_red}
+  confirm:
+    image: {type: path, value: textures/blocks/wool_colored_lime}
+  cancel:
+    image: {type: path, value: textures/blocks/wool_colored_red}
+  balance:
+    image: {type: path, value: textures/items/gold_ingot}
+  custom:
+    image: {type: path, value: textures/items/name_tag}
+  new:
+    image: {type: path, value: textures/items/book_writable}
+  quantity-1:
+    image: {type: path, value: textures/items/gold_nugget}
+  quantity-5:
+    image: {type: path, value: textures/items/gold_nugget}
+  quantity-10:
+    image: {type: path, value: textures/items/gold_nugget}
+  quantity-20:
+    image: {type: path, value: textures/items/gold_nugget}
+  quantity-100:
+    image: {type: path, value: textures/items/gold_nugget}
+
+rename-input:
+  title: lang:gui-session-rename
+  label: lang:gui-session-rename-input
+  placeholder: 'text:'
+
+# 覆盖优先级：默认、菜单类别、指定菜单、全局动作、导航/组/选项、类别按钮、指定按钮。
+# button-order 为不重复的稳定动作 ID 列表；未列出的可见动作保持原始相对顺序。
+# empty-text 设置空状态；Java decoration 填充未使用的边框，不绑定业务动作。
+# 不支持固定内容槽位；Java 内容逐行居中，底部导航自动对称分布。

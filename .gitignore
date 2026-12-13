@@ -1,5 +1,8 @@
 # Maven build output
 target/
+validation-artifacts/
+release-artifacts/
+*.log
 
 # IDE metadata
 .idea/

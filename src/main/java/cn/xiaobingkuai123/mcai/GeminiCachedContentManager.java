@@ -29,10 +29,13 @@ public final class GeminiCachedContentManager implements AutoCloseable {
     }
     public void setClient(HttpClient client) { this.client = client; clear(); }
     public String getOrCreate(String baseUrl, String apiKey, String model, List<ApiAdapter.Message> prefix) {
+        return getOrCreate(baseUrl,apiKey,model,prefix,null);
+    }
+    String getOrCreate(String baseUrl,String apiKey,String model,List<ApiAdapter.Message> prefix,RuntimeConfiguration.Connection connection) {
         if (closed || prefix.isEmpty() || Thread.currentThread().isInterrupted()) return null;
         String normalized = baseUrl.replaceAll("/+$", "");
         String normalizedModel = model.startsWith("models/") ? model.substring(7) : model;
-        String key = hash(List.of(normalized, apiKey, normalizedModel, new Gson().toJson(prefix)));
+        String key = hash(List.of(normalized, apiKey, normalizedModel, new Gson().toJson(prefix),connection==null?"":connection.id(),connection==null?"":connection.authentication(),connection==null?"":new Gson().toJson(connection.headers())));
         cleanup();
         CompletableFuture<Entry> future = entries.get(key);
         if (future == null) {
@@ -42,7 +45,7 @@ public final class GeminiCachedContentManager implements AutoCloseable {
             if (future != null) capacity.release();
             else {
                 future = candidate;
-                try { candidate.complete(create(normalized, apiKey, normalizedModel, prefix)); }
+                try { candidate.complete(create(normalized, apiKey, normalizedModel, prefix,connection)); }
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); candidate.complete(null); }
                 catch (Exception e) { candidate.complete(null); }
                 finally { if (closed || candidate.getNow(null) == null) remove(key, candidate); }
@@ -55,7 +58,7 @@ public final class GeminiCachedContentManager implements AutoCloseable {
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); return null; }
         catch (ExecutionException | TimeoutException e) { return null; }
     }
-    private Entry create(String baseUrl, String apiKey, String model, List<ApiAdapter.Message> prefix) throws Exception {
+    private Entry create(String baseUrl, String apiKey, String model, List<ApiAdapter.Message> prefix,RuntimeConfiguration.Connection connection) throws Exception {
         if (closed) return null;
         long started = clock.getAsLong();
         JsonObject body = new JsonObject(); body.addProperty("model", "models/" + model);
@@ -86,6 +89,7 @@ public final class GeminiCachedContentManager implements AutoCloseable {
         HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/v1beta/cachedContents"))
                 .header("Content-Type", "application/json").header("x-goog-api-key", apiKey)
                 .timeout(Duration.ofSeconds(timeoutSeconds)).POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
+        request=RequestAuthentication.apply(request,connection);
         HttpResponse<String> response = current.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() < 200 || response.statusCode() >= 300) return null;
         JsonObject result = JsonParser.parseString(response.body()).getAsJsonObject();

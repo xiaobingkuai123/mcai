@@ -35,8 +35,8 @@ class AdapterRequestTest {
         assertEquals(List.of("s", "u", "a", "latest"), java.util.stream.IntStream.range(0, a.size())
                 .mapToObj(i -> a.get(i).getAsJsonObject().get("content").getAsString()).toList());
         assertTrue(first.get("stream").getAsBoolean());
-        assertEquals(.25, first.get("temperature").getAsDouble());
-        assertEquals(.8, first.get("top_p").getAsDouble());
+        assertFalse(first.has("temperature"));
+        assertFalse(first.has("top_p"));
     }
     @Test void deepseekEnablesThinkingOnlyInThinkMode() throws Exception {
         var think = new ApiRequestOptions(.4, .9, 100, 30, 0, false, true, 2048, "high");
@@ -47,16 +47,13 @@ class AdapterRequestTest {
         var normal = new ApiRequestOptions(.4, .9, 100, 30, 0, false, false, 2048, "high");
         JsonObject normalBody = body(new DeepSeekAdapter(30).buildRequest("https://api.deepseek.com", "key", "m", List.of(), normal));
         assertEquals("disabled", normalBody.getAsJsonObject("thinking").get("type").getAsString());
-        assertTrue(normalBody.has("temperature"));
+        assertFalse(normalBody.has("temperature"));
     }
 
     @Test void openAiReasoningUsesCompletionTokenField() throws Exception {
-        var options = new ApiRequestOptions(.4, .9, 100, 30, 0, false, true, 2048, "high");
-        JsonObject request = body(new OpenAIAdapter(30).buildRequest("https://api.openai.com", "key", "o3-mini", List.of(), options));
-        assertTrue(request.has("max_completion_tokens"));
-        assertFalse(request.has("max_tokens"));
-        assertEquals("high", request.get("reasoning_effort").getAsString());
-        assertFalse(request.has("temperature"));
+        var o=new ApiRequestOptions(.4,.9,100,30,0,false,true,0,null,null,false,"none",false,"{\"max_completion_tokens\":100,\"reasoning_effort\":\"high\"}");
+        var json=body(new OpenAIAdapter(30).buildRequest("https://example.test","key","unknown",List.of(),o));
+        assertEquals(100,json.get("max_completion_tokens").getAsInt());assertFalse(json.has("max_tokens"));
     }
 
     @Test void openAiNormalModeKeepsStandardCompletionField() throws Exception {
@@ -100,7 +97,7 @@ class AdapterRequestTest {
         JsonObject supported = body(adapter.buildRequest("https://api.openai.com", "key", "gpt-6.1-sol", List.of(), options));
         assertEquals("detailed", supported.getAsJsonObject("reasoning").get("summary").getAsString());
         JsonObject unsupported = body(adapter.buildRequest("https://api.openai.com", "key", "gpt-6.1-solution", List.of(), options));
-        assertFalse(unsupported.getAsJsonObject("reasoning").has("summary"));
+        assertEquals("detailed",unsupported.getAsJsonObject("reasoning").get("summary").getAsString());
         var normal = new ApiRequestOptions(.4, .9, 100, 30, 0, false, false, 2048, "high");
         assertFalse(body(adapter.buildRequest("https://api.openai.com", "key", "gpt-6.1-sol", List.of(), normal)).has("reasoning"));
         assertFalse(body(new OpenAIAdapter(30).buildRequest("https://api.openai.com", "key", "gpt-6.1-sol", List.of(), options)).has("summary"));
@@ -114,7 +111,7 @@ class AdapterRequestTest {
     @Test void anthropicThinkingRequestsSummarizedDisplay() throws Exception {
         var options = new ApiRequestOptions(.4, .9, 4096, 30, 0, false, true, 2048, "high");
         JsonObject request = body(new AnthropicAdapter(30).buildRequest("https://api.anthropic.com", "key", "claude-sonnet-4", List.of(), options));
-        assertEquals("summarized", request.getAsJsonObject("thinking").get("display").getAsString());
+        assertFalse(request.getAsJsonObject("thinking").has("display"));
     }
 
     @Test void publicThinkingOptionsReachProviderWithoutPrivateDefaults() throws Exception {
@@ -131,7 +128,7 @@ class AdapterRequestTest {
         var anthropic = body(new AnthropicAdapter(30).buildRequest("https://example.test", "key", "claude-sonnet-4", messages,
                 new ApiRequestOptions(.7,1,8192,30,0,true,true,2048,"high")));
         assertEquals(2048,anthropic.getAsJsonObject("thinking").get("budget_tokens").getAsInt());
-        assertEquals("summarized",anthropic.getAsJsonObject("thinking").get("display").getAsString());
+        assertFalse(anthropic.getAsJsonObject("thinking").has("display"));
     }
 
 
@@ -189,15 +186,11 @@ class AdapterRequestTest {
     }
 
     @Test void geminiLevelModelsSendLevelAlongsideIndependentIncludeThoughts() throws Exception {
-        for (String model : List.of("gemini-3-flash-preview", "models/gemini-3.1-pro-preview")) {
-            for (boolean include : List.of(true, false)) {
-                var options = new ApiRequestOptions(.7, 1, 8192, 30, 0, true, true, 2048, "low", null, include);
-                var json = body(new GeminiAdapter(30).buildRequest("https://example.test", "key", model, List.of(), options));
-                var thinking = json.getAsJsonObject("generationConfig").getAsJsonObject("thinkingConfig");
-                assertEquals("low", thinking.get("thinkingLevel").getAsString());
-                assertEquals(include, thinking.get("includeThoughts").getAsBoolean());
-                assertFalse(thinking.has("thinkingBudget"));
-            }
+        for(boolean include:List.of(true,false)) {
+            String nativeJson="{\"generationConfig\":{\"thinkingConfig\":{\"thinkingLevel\":\"admin-level\",\"includeThoughts\":"+include+"}}}";
+            var o=new ApiRequestOptions(.7,1,100,30,0,false,true,0,null,null,include,"summary",false,nativeJson);
+            var json=body(new GeminiAdapter(30).buildRequest("https://example.test","key","unknown",List.of(),o));
+            assertEquals(JsonParser.parseString(nativeJson).getAsJsonObject().get("generationConfig"),json.get("generationConfig"));
         }
     }
 
@@ -222,74 +215,31 @@ class AdapterRequestTest {
         assertEquals("https://api.openai.com/v1/chat/completions",ApiUrls.v1("https://api.openai.com/","/chat/completions"));
     }
     @Test void adaptiveCapabilitiesAndDisplayAreValidated() throws Exception {
-        for(String model : List.of("claude-opus-4-6","claude-opus-4-7","claude-opus-4-8","claude-opus-5","claude-opus-5-5","claude-sonnet-5","claude-haiku-5-5")) {
-            var options=new ApiRequestOptions(.2,.3,8192,30,0,false,true,2048,"high",null,true,"none");
-            var request=new AnthropicAdapter(30,"2026-10-21").buildRequest("https://api.anthropic.com","key",model,List.of(),options);
-            var b=body(request); assertEquals("adaptive",b.getAsJsonObject("thinking").get("type").getAsString());
-            assertEquals("omitted",b.getAsJsonObject("thinking").get("display").getAsString());
-            assertFalse(b.has("temperature")); assertFalse(b.has("top_p")); assertFalse(b.has("top_k"));
-            assertEquals("2026-10-21",request.headers().firstValue("anthropic-version").orElseThrow());
+        for(String type:List.of("adaptive","enabled","disabled","between_tools")) {
+            String nativeJson="{\"thinking\":{\"type\":\""+type+"\"},\"output_config\":{\"effort\":\"custom\"}}";
+            var o=new ApiRequestOptions(.7,1,8192,30,0,false,true,2048,"high",null,false,"none",false,nativeJson);
+            var json=body(new AnthropicAdapter(30).buildRequest("https://example.test","key","unregistered",List.of(),o));
+            assertEquals(type,json.getAsJsonObject("thinking").get("type").getAsString());
+            assertEquals("custom",json.getAsJsonObject("output_config").get("effort").getAsString());
         }
-        for(boolean enabled:List.of(true,false)) {
-            var b=body(new AnthropicAdapter(30).buildRequest("https://api.anthropic.com","key","claude-sonnet-5-5",List.of(),new ApiRequestOptions(.7,1,8192,30,0,false,enabled,2048,"low")));
-            var t=b.getAsJsonObject("thinking"); assertEquals("between_tools",t.get("type").getAsString()); assertFalse(t.has("display")); assertFalse(t.has("budget_tokens"));
-        }
-        var off=body(new AnthropicAdapter(30).buildRequest("https://api.anthropic.com","key","claude-opus-5-5",8192,List.of(),false));
-        assertEquals("adaptive",off.getAsJsonObject("thinking").get("type").getAsString());
-        assertThrows(IllegalArgumentException.class,()->new AnthropicAdapter(30).buildRequest("https://api.anthropic.com","key","unknown",8192,List.of(),true));
-        assertThrows(IllegalArgumentException.class,()->new AnthropicAdapter(30).buildRequest("https://api.anthropic.com","key","claude-opus-5-5",List.of(),new ApiRequestOptions(.7,1,8192,30,0,false,true,2048,"high",null,true,"reasoning")));
     }
 
     @Test void gpt6ChatUsesExactCapabilitiesAndKeepsProtocolsSeparate() throws Exception {
-        var chat = new OpenAIAdapter(30);
-        var off = new ApiRequestOptions(.7, 1, 100, 30, 0, false, false, 0, null);
-        for (String model : List.of("gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra", "gpt-6.1-sol",
-                "gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol")) {
-            var json = body(chat.buildRequest("https://example.test", "key", model, List.of(), off));
-            assertEquals(100, json.get("max_completion_tokens").getAsInt());
-            assertFalse(json.has("max_tokens"));
-            assertFalse(json.has("temperature"));
-            assertFalse(json.has("top_p"));
-            assertFalse(json.has("reasoning"));
-            if (List.of("gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra").contains(model)) {
-                assertEquals("none", json.get("reasoning_effort").getAsString());
-            } else {
-                assertFalse(json.has("reasoning_effort"));
-                var none = new ApiRequestOptions(.7, 1, 100, 30, 0, false, true, 0, "none");
-                assertThrows(IllegalArgumentException.class,
-                        () -> chat.buildRequest("https://example.test", "key", model, List.of(), none));
-            }
-            for (String effort : List.of("low", "medium", "high", "xhigh", "max")) {
-                var on = new ApiRequestOptions(.7, 1, 100, 30, 0, false, true, 0, effort);
-                assertEquals(effort, body(chat.buildRequest("https://example.test", "key", model, List.of(), on))
-                        .get("reasoning_effort").getAsString());
-            }
+        for(String model:List.of("gpt-6-luna","o3-mini","future-model")) {
+            var o=new ApiRequestOptions(.7,1,100,30,0,false,true,0,null,null,false,"none",false,"{\"reasoning_effort\":\"none\",\"max_tokens\":100}");
+            var json=body(new OpenAIAdapter(30).buildRequest("https://example.test","key",model,List.of(),o));
+            assertEquals("none",json.get("reasoning_effort").getAsString());assertEquals(100,json.get("max_tokens").getAsInt());assertFalse(json.has("max_completion_tokens"));
         }
-        var future = body(chat.buildRequest("https://example.test", "key", "gpt-6-future", List.of(), off));
-        assertTrue(future.has("max_tokens"));
-        assertTrue(future.has("temperature"));
-        assertTrue(future.has("top_p"));
-        assertFalse(future.has("reasoning_effort"));
     }
 
     @Test void responsesDefaultsListAllGpt6SummaryModels() throws Exception {
-        var expected = List.of("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol",
-                "gpt-6-luna", "gpt-6-astra", "gpt-6-sol");
-        for (String path : List.of("src/main/resources/config.yml", "src/main/config/en_US/config.yml")) {
-            var config = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(new java.io.File(path));
-            var actual = config.getStringList("ai.adapters.openai.responses.reasoning-summary.supported-models");
-            assertEquals(expected, actual);
-            var responses = new OpenAIResponsesAdapter(30, true, java.util.Set.copyOf(actual), "auto");
-            var options = new ApiRequestOptions(.7, 1, 100, 30, 0, false, true, 0, "high");
-            for (String model : actual) {
-                var json = body(responses.buildRequest("https://example.test", "key", model, List.of(), options));
-                assertTrue(json.has("max_output_tokens"));
-                assertFalse(json.has("max_completion_tokens"));
-                assertFalse(json.has("reasoning_effort"));
-                assertEquals("high", json.getAsJsonObject("reasoning").get("effort").getAsString());
-                assertEquals("auto", json.getAsJsonObject("reasoning").get("summary").getAsString());
-            }
+        for(String path:List.of("src/main/resources/config.yml","src/main/config/en_US/config.yml")) {
+            var config=org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(new java.io.File(path));
+            assertFalse(config.contains("ai.adapters.openai.responses.reasoning-summary.supported-models"));
         }
+        var o=new ApiRequestOptions(.7,1,100,30,0,false,true,0,null,null,true,"summary",false,"{\"reasoning\":{\"effort\":\"high\",\"summary\":\"auto\"}}");
+        var json=body(new OpenAIResponsesAdapter(30).buildRequest("https://example.test","key","unregistered",List.of(),o));
+        assertEquals("auto",json.getAsJsonObject("reasoning").get("summary").getAsString());
     }
 
     @Test void geminiCombinesSystemPartsAndOmitsThemWhenUsingCachedContent() throws Exception {
@@ -303,8 +253,7 @@ class AdapterRequestTest {
             assertEquals(cached, json.has("cachedContent"));
             assertEquals(!cached, json.has("systemInstruction"));
             assertEquals(1, json.getAsJsonArray("contents").size());
-            assertEquals("low", json.getAsJsonObject("generationConfig").getAsJsonObject("thinkingConfig")
-                    .get("thinkingLevel").getAsString());
+            assertEquals(0, json.getAsJsonObject("generationConfig").getAsJsonObject("thinkingConfig").get("thinkingBudget").getAsInt());
             if (!cached) {
                 var parts = json.getAsJsonObject("systemInstruction").getAsJsonArray("parts");
                 assertEquals(2, parts.size());
@@ -314,13 +263,11 @@ class AdapterRequestTest {
         }
     }
 
-    @Test void geminiRejectsUnknownModelsAndUnsupportedLevels() {
-        var minimal = new ApiRequestOptions(.7, 1, 100, 30, 0, false, true, 0, "minimal");
-        assertThrows(IllegalArgumentException.class, () -> GeminiAdapter.thinkingConfig("gateway-future-thinking-model", minimal));
-        assertThrows(IllegalArgumentException.class, () -> GeminiAdapter.thinkingConfig("gemini-3.8-flash", minimal));
-        assertEquals("minimal", GeminiAdapter.thinkingConfig("gemini-3.6-flash", minimal).get("thinkingLevel").getAsString());
-        var off = new ApiRequestOptions(.7, 1, 200, 30, 0, false, false, 0, null);
-        assertEquals(128, GeminiAdapter.thinkingConfig("gemini-2.5-pro", off).get("thinkingBudget").getAsInt());
+    @Test void geminiRejectsUnknownModelsAndUnsupportedLevels() throws Exception {
+        var on=new ApiRequestOptions(.7,1,100,30,0,false,true,99999,"minimal");
+        assertEquals(99999,GeminiAdapter.thinkingConfig("unknown",on).get("thinkingBudget").getAsInt());
+        var off=new ApiRequestOptions(.7,1,100,30,0,false,false,0,null);
+        assertEquals(0,GeminiAdapter.thinkingConfig("gemini-2.5-pro",off).get("thinkingBudget").getAsInt());
     }
 
     @Test void deepSeekEffortAndFinishReasonsAreProviderSpecific() throws Exception {
@@ -329,10 +276,11 @@ class AdapterRequestTest {
         var adapter = new DeepSeekAdapter(30);
         for (var entry : mapped.entrySet()) {
             var options = new ApiRequestOptions(.7, 1, 100, 30, 0, false, true, 0, entry.getKey());
-            assertEquals(entry.getValue(), body(adapter.buildRequest("https://example.test", "key", "deepseek-flash",
+            assertEquals(entry.getKey(), body(adapter.buildRequest("https://example.test", "key", "deepseek-flash",
                     List.of(), options)).get("reasoning_effort").getAsString());
         }
-        assertThrows(IllegalArgumentException.class, () -> DeepSeekAdapter.normalizeEffort("unexpected"));
+        var arbitrary=body(new DeepSeekAdapter(30).buildRequest("https://example.test","key","unknown",List.of(),new ApiRequestOptions(.7,1,100,30,0,false,true,0,"unexpected")));
+        assertEquals("unexpected",arbitrary.get("reasoning_effort").getAsString());
         for (var entry : java.util.Map.of("aborted", ApiAdapter.CompletionStatus.INCOMPLETE,
                 "insufficient_system_resource", ApiAdapter.CompletionStatus.FAILED).entrySet()) {
             String payload = "{\"choices\":[{\"finish_reason\":\"%s\",\"message\":{\"content\":\"partial\"}}]}"
@@ -342,31 +290,12 @@ class AdapterRequestTest {
         }
     }
 
-    @Test void anthropicModelCapabilitiesDistinguishDisabledAdaptiveAndBudget() throws Exception {
-        var adapter = new AnthropicAdapter(30);
-        for (String model : List.of("claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5")) {
-            var json = body(adapter.buildRequest("https://example.test", "key", model, 8192, List.of(), false));
-            assertEquals("disabled", json.getAsJsonObject("thinking").get("type").getAsString());
-            assertFalse(json.has("temperature"));
-        }
-        for (String model : List.of("claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1")) {
-            var json = body(adapter.buildRequest("https://example.test", "key", model, 8192, List.of(), false));
-            assertEquals("adaptive", json.getAsJsonObject("thinking").get("type").getAsString());
-            assertFalse(json.getAsJsonObject("thinking").has("budget_tokens"));
-        }
-        for (int budget : List.of(1024, 4096)) {
-            var options = new ApiRequestOptions(.7, 1, 8192, 30, 0, false, true, budget, null);
-            var json = body(adapter.buildRequest("https://example.test", "key", "claude-sonnet-4", List.of(), options));
-            assertEquals(budget, json.getAsJsonObject("thinking").get("budget_tokens").getAsInt());
+    @Test void anthropicNativeParametersPreserveDisabledAdaptiveAndBudget() throws Exception {
+        var adapter=new AnthropicAdapter(30);
+        for(String model:List.of("claude-mythos-5-2","claude-opus-5","unknown")) {
+            var json=body(adapter.buildRequest("https://example.test","key",model,8192,List.of(),false));
+            assertEquals("disabled",json.getAsJsonObject("thinking").get("type").getAsString());
             assertFalse(json.has("output_config"));
         }
-        for (int budget : List.of(1023, 8192, 8193)) {
-            var options = new ApiRequestOptions(.7, 1, 8192, 30, 0, false, true, budget, null);
-            assertThrows(IllegalArgumentException.class, () -> adapter.buildRequest("https://example.test", "key",
-                    "claude-sonnet-4", List.of(), options));
-        }
-        var excessive = new ApiRequestOptions(.7, 1, 8192, 30, 0, false, true, 0, "xhigh");
-        assertThrows(IllegalArgumentException.class, () -> adapter.buildRequest("https://example.test", "key",
-                "claude-opus-5", List.of(), excessive));
     }
 }

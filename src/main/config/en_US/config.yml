@@ -1,366 +1,291 @@
 # --------------------------------
 # McAI Configuration File
 #
-# Private and public AI conversations for Minecraft, with Bukkit and Folia scheduling.
-# GitHub: https://github.com/xiaobingkuai123/mcai
+# Private and public AI conversations for Paper / Folia servers.
+# Connections and global settings live here; see groups.yml for model options and permissions.yml for player plans.
+# The five-file configuration set is generated only for an empty installation; existing files are not automatically overwritten.
+# Back up sessions.db and dayuse.yml before changes; do not delete data files to update configuration.
 #
-# Configure API keys and ensure each model matches the selected protocol before use.
-# ai.adapters defines connections; ai.personal and ai.public define separate sessions.
-# Use an API root as the Base URL, not a complete chat request URL.
-# Reload with /ai reload; failed validation retains the previous valid settings.
+# GitHub: https://github.com/xiaobingkuai123/mcai
 # --------------------------------
-
-# auto matches each player's client locale to a file in lang/. Use a filename without .yml to set a fixed player language.
-language: "auto"
-# Language filename without .yml for the console, logs, and missing player language files or translations.
-default-language: "en_US"
-
-# AI connections and conversations
+# Player message language: auto follows the client locale; otherwise use a filename from lang without .yml.
+# This does not change the configuration comment language selected at build time.
+language: auto
+# Fallback language for unavailable client locales or missing message keys; also used by the console.
+default-language: en_US
 ai:
-  # Provider connections. Each mode's provider must match a connection below.
+  # API connections referenced by adapter in groups.yml, public AI and title settings.
+  # IDs must start with a lowercase ASCII letter or digit; remaining characters may also include _ and -.
+  # Optional provider overrides vendor identity; otherwise a known vendor name or vendor- prefix is detected, falling back to generic.
+  # api-type selects chat, responses, messages or generate-content independently of the connection ID.
+  # Optional authentication: default, none, bearer, x-api-key or x-goog-api-key.
+  # default selects authentication by protocol; an empty api-key generates no authentication header.
+  # Optional headers is a mapping that overrides generated headers with the same name. Keep real API keys private.
   adapters:
-    # Shared request settings. Sampling depends on the protocol, model, and thinking mode.
-    request:
-      # Per-request timeout in seconds, including streaming requests.
-      timeout-seconds: 120
-      # Maximum retries for retryable failures; 0 disables retries. Visible output is never replayed.
-      max-retries: 1
-      # Sampling temperature, sent only where supported. Follow the provider's accepted range.
-      temperature: 0.7
-      # Nucleus sampling, sent only where supported; thinking models may reject it.
-      top-p: 1.0
-      # Global streaming switch; the private/public streaming switch must also be enabled.
-      streaming: true
-      # Log cache statistics, including hits and misses, in the selected language.
-      # Disabling this hides cache logs only; caching and Token Usage reporting remain enabled.
-      log-cache-usage: true
-
-    # OpenAI Responses API or Chat Completions.
+    # OpenAI Responses API: https://developers.openai.com/api/docs/guides/reasoning
+    # Uses /v1/responses. base-url may end in /v1; do not include the full request path.
     openai:
-      # responses selects Responses API; chat selects Chat Completions.
-      api-type: "responses"
-      # Replace the API key placeholder. Never publish a configuration containing real keys.
-      api-key: "sk-xxx"
-      # Official API root or compatible gateway; /v1 is added when absent.
-      base-url: "https://api.openai.com"
-      responses:
-        # Official Responses API reasoning summaries; not used by Chat Completions.
-        reasoning-summary:
-          # Request summaries for models in the allowlist below.
-          enabled: true
-          # Summary level: auto, concise, or detailed. The model must support it.
-          level: "auto"
-          # Exact model IDs that may receive reasoning.summary.
-          supported-models:
-            - "gpt-6.2-astra"
-            - "gpt-6.2-sol"
-            - "gpt-6.1-terra"
-            - "gpt-6.1-sol"
-            - "gpt-6-luna"
-            - "gpt-6-astra"
-            - "gpt-6-sol"
-
-    # DeepSeek Chat Completions; thinking.enabled selects the thinking mode.
-    # DeepSeek effort: medium/xhigh -> high, minimal -> low. Native: none, low, high, max.
+      api-type: responses
+      # Replace this placeholder with an API key issued by the provider.
+      api-key: sk-xxx
+      base-url: https://api.openai.com
+    # DeepSeek Chat API: https://api-docs.deepseek.com/api/create-chat-completion/
+    # This vendor appends /chat/completions directly to base-url; both the official root and /v1 base are supported.
     deepseek:
-      # DeepSeek uses the chat protocol.
-      api-type: "chat"
-      # DeepSeek official or compatible gateway API key.
-      api-key: "sk-xxx"
-      # Both the official root and /v1 are supported; proxy path prefixes are preserved.
-      # Only trailing slashes are removed before appending /chat/completions.
-      base-url: "https://api.deepseek.com"
-
-    # Gemini Developer API with native GenerateContent.
-    # Gemini thinking levels vary by model. 3.8 and 3.7 Flash start at low. The 2.5 series uses token budgets.
+      api-type: chat
+      api-key: sk-xxx
+      base-url: https://api.deepseek.com
+    # Native Gemini generateContent protocol, rather than its OpenAI compatibility endpoint.
+    # Use the service root for base-url; the plugin appends /v1beta/models/... request paths.
+    # API reference: https://ai.google.dev/api/generate-content
     gemini:
-      # Gemini uses the generate-content protocol.
-      api-type: "generate-content"
-      # API key sent through the x-goog-api-key header.
-      api-key: "AIza..."
-      # API root; /v1beta/models/ and the model request path are appended.
-      base-url: "https://generativelanguage.googleapis.com"
+      api-type: generate-content
+      api-key: AIza...
+      base-url: https://generativelanguage.googleapis.com
       generate-content:
         cached-content:
-          # Enable explicit Gemini context caching; the model/server must support cachedContent.
+          # Allow the plugin to create and reuse explicit Gemini context caches for generate-content requests.
+          # The model must support caching and meet the provider minimum size; creation, storage and reads may incur charges.
+          # Documentation: https://ai.google.dev/gemini-api/docs/caching
           enabled: false
-
-    # Anthropic Messages API with model-specific thinking capabilities.
-    # Anthropic xhigh and max require explicit model support. Legacy budget does not apply to adaptive thinking.
+    # Anthropic Messages API at /v1/messages; default authentication uses x-api-key.
+    # API reference: https://platform.claude.com/docs/en/api/messages/create
     anthropic:
-      # Anthropic uses the messages protocol.
-      api-type: "messages"
-      # API key sent through the x-api-key header.
-      api-key: "sk-ant-xxx"
-      # Official API root or compatible Messages API gateway.
-      base-url: "https://api.anthropic.com"
-      # API version sent through the anthropic-version header.
-      # Versions from 2026-10-21 omit temperature, top_p, and top_k.
-      api-version: "2023-06-01"
-
-  # Session storage, titles, and context settings.
+      api-type: messages
+      api-key: sk-ant-xxx
+      base-url: https://api.anthropic.com
+      # API version date sent in the anthropic-version header; this is not a model version.
+      api-version: '2023-06-01'
+    # Example OpenAI Chat Completions connection at /v1/chat/completions.
+    # Check the selected model documentation for protocol and parameter support.
+    openai-old-model:
+      api-type: chat
+      api-key: sk-xxx
+      base-url: https://api.openai.com
+    # Local Ollama OpenAI-compatible Responses endpoint; an empty key supports an unauthenticated local service.
+    # Start Ollama and pull a model first, then set its model ID in groups.yml.
+    # Compatibility reference: https://docs.ollama.com/api/openai-compatibility
+    ollama:
+      api-type: responses
+      api-key: ''
+      base-url: http://127.0.0.1:11434
+  # Session storage, titles and presentation. Effective permissions.yml plans control player session counts and context rounds.
   sessions:
-    # Display settings for session lists, details, and the session list command.
     display:
-      # all: show the last provider and model to anyone allowed to view the session.
-      # none: hide both fields for everyone. admin-only: show them only to viewers with mcai.admin.
-      provider-model: "all"
-      # Title status visibility: all viewers, none, or admin-only (mcai.admin).
-      title-status: "all"
-      # auto uses the server JVM's default time zone.
-      # You can specify a zone such as Asia/Shanghai, America/New_York, or +08:00.
-      time-zone: "auto"
+      # Connection and model visibility: all, admin-only or none.
+      provider-model: all
+      # Title generation status visibility: all, admin-only or none.
+      title-status: all
+      # Session timestamp zone: auto uses the server JVM zone; alternatively use a ZoneId such as Asia/Shanghai or UTC.
+      # This affects presentation only; daily point resets still use the server local date.
+      time-zone: auto
     database:
-      # SQLite file path relative to the plugin data directory.
-      file: "sessions.db"
-      # Time in milliseconds to wait for a database lock.
+      # SQLite file path relative to the plugin data directory; the file must remain inside that directory.
+      # The database opens at plugin startup. Restart after changing this path or the busy timeout below.
+      file: sessions.db
+      # SQLite lock busy timeout in milliseconds.
       busy-timeout-ms: 5000
     title:
-      # same-model uses the current chat model, with a native title in the same request for DeepSeek chats.
-      # deepseek uses native titles for DeepSeek chats and the ai.adapters.deepseek connection otherwise.
-      # none disables automatic titles.
-      mode: "same-model"
-      # Only used for separate title requests in deepseek mode. The title request sends the first question and answer to that connection.
-      deepseek-model: "deepseek-flash"
-      # Maximum title length in Unicode code points.
+      # Title mode: none disables AI titles; same-model uses the conversation model; connection uses the target below.
+      # DeepSeek conversations supporting native titles reuse the same response; otherwise a separate request may incur extra cost.
+      # Separate title requests have a fixed 15-second timeout and fall back to a question excerpt on failure or an empty title.
+      mode: none
+      # Maximum saved title length in Unicode code points, clamped to 1..28; this is not a token count.
       max-length: 28
-      # Maximum output tokens for title requests.
-      max-output-tokens: 64
+      # Generic title budget field. Current native parameters replace adapter default output limits,
+      # so set the protocol output limit explicitly in parameters; changing this field alone may not change the request.
+      max-output-tokens: 4096
+      # Native parameter mapping for separate title requests; option parameters from groups.yml are not inherited.
+      # With same-model, these parameters must suit every possible model. The plugin does not automatically disable thinking.
+      parameters: {}
+      # Protocol overrides merge into parameters. max-output-tokens sets the real protocol output limit.
+      protocol-parameters:
+        chat: {}
+        responses: {}
+        messages: {}
+        generate-content: {}
+      # Used only in connection mode; must reference a defined ai.adapters connection.
+      adapter: deepseek
+      # Actual API model ID used only in connection mode; not a menu display name.
+      model: deepseek-flash
     context:
-      # sliding uses recent turns. accumulate prompts for a new session when the limit is reached.
-      mode: "sliding"
-      # Default context limit when a permission group has no max-context-rounds setting.
-      max-rounds: 20
-      # Maximum sessions for each of public AI and the console. Player limits are set in permissions.groups.
+      # Context mode for public AI and console: sliding keeps recent rounds; accumulate fills to its limit.
+      # Player private restoration, checks and requests all use the accepted plan sessions.mode.
+      mode: sliding
+      # Storage fallback session count when no owner-specific limit applies, at least 1; player limits come from plans.
       max-sessions-per-owner: 100
-
-  # Private modes can use different providers, models, and thinking settings.
   personal:
-    # Enable private AI chat for players and the console.
+    # Enable private AI conversations.
     enabled: true
     prompt:
-      # Private system prompt. A suggested word limit is not a token limit.
-      system: >
-        You are a private AI assistant on a Minecraft server.
-        Answer players' questions directly, clearly, accurately, and concisely.
-        Aim for 50 words or fewer when that is enough to answer the question fully.
-        Give a longer explanation when the question calls for it.
+      # System prompt for private conversations. Requested answer length is guidance, not a hard response truncation limit.
+      system: 'You are a private AI assistant on a Minecraft server. Answer players''
+        questions directly, clearly, accurately, and concisely. Aim for 50 words or
+        fewer when that is enough to answer the question fully. Give a longer explanation
+        when the question calls for it.
 
-    # normal: standard; normal-thinking: standard thinking; advanced: pro; advanced-thinking: pro thinking.
-    # provider references ai.adapters; model must be supported by that connection.
-    # Strength: effort for OpenAI, DeepSeek, and supported Anthropic models;
-    # budget for Gemini 2.5 and traditional Anthropic; level for Gemini 3.
-    # Display: none hides thinking; summary shows official summaries; reasoning shows protocol thinking text.
-    # DeepSeek uses reasoning or none; Gemini and Anthropic use summary or none.
-    # Supported newer Anthropic models use adaptive; mandatory-thinking models use a supported low mode.
-    # Display settings never remove Anthropic signatures or Gemini Thought Signatures from history.
-    modes:
-      normal:
-        provider: "openai"
-        model: "gpt-4o-mini"
-        thinking:
-          enabled: false
-          display: "none"
-        output:
-          max-tokens: 4096
-
-      normal-thinking:
-        provider: "deepseek"
-        model: "deepseek-flash"
-        thinking:
-          enabled: true
-          strength:
-            type: "effort"
-            value: "high"
-          display: "reasoning"
-        output:
-          max-tokens: 64000
-
-      advanced:
-        provider: "gemini"
-        model: "gemini-2.5-flash"
-        thinking:
-          enabled: false
-          display: "none"
-        output:
-          max-tokens: 4096
-
-      advanced-thinking:
-        provider: "openai"
-        model: "gpt-6.1-sol"
-        thinking:
-          enabled: true
-          strength:
-            type: "effort"
-            value: "high"
-          display: "summary"
-        output:
-          max-tokens: 32768
-
-
+        '
     streaming:
-      # Private streaming; ai.adapters.request.streaming must also be enabled.
+      # Enable private request streaming and presentation; ai.request.streaming must also be true.
+      # Tick durations follow server scheduling; at 20 TPS, 20 ticks are approximately one second.
       enabled: true
-      # BossBar update interval in server ticks; clamped to 1-4 ticks.
+      # Private BossBar preview refresh interval in ticks, at least 1.
       update-ticks: 4
-      # BossBar preview length in Unicode code points; clamped to 1-64.
+      # BossBar preview window length in Unicode code points, clamped to 1..64.
       preview-code-points: 48
-      # Thinking chat: auto flushes on model newlines. A positive integer also flushes at that many Unicode code points. Remaining text is sent when the stream finishes.
-      reasoning-buffer-code-points: "auto"
-      # BossBar hold time after final output, in ticks; 0 hides it immediately.
+      # Thinking text chat buffer: auto waits for a newline; a positive integer also flushes at that many Unicode code points.
+      # Remaining text is flushed at completion. This is not the model reasoning token budget.
+      reasoning-buffer-code-points: auto
+      # BossBar hold time after completion in ticks; 0 adds no hold.
       bossbar-hold-ticks: 40
-      # Delay in ticks between thinking and the final answer for non-streaming output.
+      # Non-streaming answer delay after thinking text in ticks; 0 disables the delay.
       answer-delay-ticks: 20
-      # Allow thinking text in private chat; display: none still hides it.
+      # Send permitted thinking text to chat, subject to the option thinking-display policy.
+      # Presentation only: this does not disable model thinking or reduce tokens already generated.
       show-thinking-in-chat: true
-
     console:
-      # Context turn limit for the console's independent session.
+      # Console private context rounds: 0 sends no history in sliding mode and prevents new rounds in accumulate mode.
       max-context-rounds: 30
-      # Log requests and answers to the console; logs may contain conversation text.
+      # Log player private questions and answers to the console; logs may then contain player input and AI replies.
       log-to-console: false
-
-  # Public AI has independent sessions, model, prompt, and cost settings.
+  # Public AI uses server-shared context; players also need the corresponding permissions and plan access.public.
   public:
-    # Enable public AI access.
+    # Enable public AI.
     enabled: true
-    # Public chat trigger: AI matches @AI <question>. Do not include spaces.
-    trigger: "AI"
-    # Connection name under ai.adapters.
-    provider: "openai"
-    # Model ID supported by the selected provider or gateway.
-    model: "gpt-6.1-sol"
-    # Points per public request, independent of private-mode costs.
+    # Prefix used to trigger public AI from ordinary chat.
+    trigger: AI
+    # Actual API model ID for public requests; must match the selected adapter service and protocol.
+    model: deepseek-flash
+    # Points charged to the asking player per public request, a nonnegative integer; not the vendor API monetary cost.
     cost-points: 1
-
     prompt:
-      # Public system prompt; answers may be shown to multiple players.
-      system: >
-        You are the public AI assistant on a Minecraft server.
-        Your replies may be shown to multiple players.
-        Protect players' private information, answer clearly and concisely, and follow the server rules.
-        Aim for 80 words or fewer when that is enough to answer the question fully.
+      # Public AI system prompt; replies may be presented to multiple players.
+      system: 'You are the public AI assistant on a Minecraft server. Your replies
+        may be shown to multiple players. Protect players'' private information, answer
+        clearly and concisely, and follow the server rules. Aim for 80 words or fewer
+        when that is enough to answer the question fully.
+
+        '
     context:
-      # Context turn limit for public AI. Stored messages are unaffected.
+      # Maximum shared question/answer rounds, at least 1; mode comes from ai.sessions.context.mode.
       max-rounds: 20
-      # Player context template with {player} and optional PlaceholderAPI placeholders.
-      player-template: "{player}"
-
-    # Same thinking rules as private modes; strength and display must match provider capabilities.
-    thinking:
-      # Request thinking; mandatory-thinking models use a supported low-thinking configuration.
-      enabled: true
-      strength:
-        # effort, budget, or level, depending on the provider and model.
-        type: "effort"
-        # Typically low/medium/high for effort; token count for budget; model-specific Gemini level.
-        value: "medium"
-      # none hides thinking; summary for Responses/Gemini/Anthropic; reasoning for DeepSeek.
-      display: "summary"
-
-    output:
-      # Output token limit, not character count. Thinking may use the budget; truncated answers are not committed.
-      max-tokens: 32768
-
+      # Player marker template in historical user messages; {player} is replaced by the player name.
+      player-template: '{player}'
     streaming:
-      # Public streaming; ai.adapters.request.streaming must also be enabled.
+      # Enable public request streaming; ai.request.streaming must also be true.
       enabled: true
-      # BossBar viewers: all online players or asker only. Final public answers are still broadcast.
-      audience: "all"
-      # Unicode code point threshold for early public BossBar updates (positive integer). Shorter text is shown at the scheduled refresh.
+      # Public streaming audience: all online players or asker only.
+      audience: all
+      # Stream text chunk threshold in Unicode code points; must be positive. Newlines may also trigger a flush.
       buffer-code-points: 96
-      # Scheduled public BossBar refresh interval in server ticks, at least 1 with no cap.
+      # Public stream flush interval in ticks, at least 1.
       flush-interval-ticks: 4
-
-
-# Points and purchases. Private requests use mode costs; public requests use ai.public.cost-points.
-points:
-  # Points per private normal-mode request.
-  normal-cost: 1
-  # Points per private normal-thinking request.
-  normal-think-cost: 2
-  # Points per private advanced-mode request.
-  pro-cost: 3
-  # Points per private advanced-thinking request.
-  pro-think-cost: 6
-  # Economy currency charged per purchased point.
-  cost-per-point: 100.0
-  # Maximum points purchasable per day; negative values mean unlimited.
-  max-buy-per-day: 20
-
-# Request rate limits
+    # Reference an ai.adapters connection ID.
+    adapter: deepseek
+    # Thinking intent: enabled, disabled or provider-default; must agree with native controls in parameters.
+    # disabled requires an explicit native disable value; provider-default omits explicit thinking controls.
+    thinking-state: disabled
+    # Thinking presentation: none, summary or reasoning.
+    # Only content returned by the vendor and parsed by the plugin can be shown; this does not change model thinking.
+    thinking-display: none
+    # Independent native parameter mapping for public requests; see groups.yml for rules and protocol output limits.
+    parameters:
+      max_tokens: 4096
+      thinking:
+        type: disabled
+  request:
+    # Normal AI request timeout in seconds; separate title requests use a fixed 15 seconds.
+    timeout-seconds: 120
+    # Maximum additional retries for failed requests; 0 disables retries. Only failures permitted by the retry policy are retried.
+    max-retries: 1
+    # Global request streaming switch; the corresponding personal/public.streaming.enabled must also be true.
+    streaming: true
+    # Log provider-reported cache token usage. Missing usage does not prove a cache miss; this switch does not enable caching.
+    log-cache-usage: true
 rate-limit:
-  # Enable per-player request rate limits.
+  # Global player request rate limit switch; uses a sliding 60-second window per player.
   enabled: true
-  # Requests allowed per player in a rolling 60-second window.
-  per-minute: 3
-
-# Daily usage limits
+  # Actual player limits come from request.per-minute in the effective permissions.yml plan.
 daily-limit:
-  # Enable daily usage limits; permission-group point quotas are configured below.
+  # Enable daily point checks and charging; false skips both. Free and purchased points reset by the JVM local date.
   enabled: true
-
-# Permission groups
-permissions:
-  # Default fallback group; other groups match their permission node.
-  # max-points: daily quota (-1 unlimited); max-question-length: question length (0 unlimited).
-  # max-context-rounds limits private context turns. A value of 0 skips history replay and retains messages in SQLite.
-  # max-sessions limits concurrent private sessions. The minimum is 1. Groups without a value inherit it from default.
-  # If a player matches multiple groups, the last matching group in configuration order wins.
-  groups:
-    default:
-      max-points: 10
-      max-question-length: 200
-      max-context-rounds: 5
-      max-sessions: 10
-    vip:
-      permission: "mcai.group.vip"
-      max-points: 50
-      max-question-length: 500
-      max-context-rounds: 10
-      max-sessions: 30
-    admin:
-      permission: "mcai.group.admin"
-      max-points: -1
-      max-question-length: 0
-      max-context-rounds: 20
-      max-sessions: 100
-
-# Interaction sounds
+# Event sounds use Bukkit Sound constant names. Add enabled: false to an event to disable it individually.
+# Final volume = event volume * global-volume; final pitch = event pitch * global-pitch.
+# Unknown sound names are silently ignored; menu click sounds may also be overridden in the corresponding gui file.
 sounds:
+  # Opening a session sound.
   session-open:
-    sound: "UI_BUTTON_CLICK"
+    sound: UI_BUTTON_CLICK
     volume: 0.4
     pitch: 1.1
+  # Creating a session sound.
   session-create:
-    sound: "BLOCK_NOTE_BLOCK_CHIME"
+    sound: BLOCK_NOTE_BLOCK_CHIME
     volume: 0.5
     pitch: 1.2
+  # Switching sessions sound.
   session-switch:
-    sound: "ITEM_BOOK_PAGE_TURN"
+    sound: ITEM_BOOK_PAGE_TURN
     volume: 0.5
     pitch: 1.0
+  # Deleting a session sound.
   session-delete:
-    sound: "BLOCK_GRINDSTONE_USE"
+    sound: BLOCK_GRINDSTONE_USE
     volume: 0.4
     pitch: 0.8
+  # Renaming a session sound.
   session-rename:
-    sound: "UI_BUTTON_CLICK"
+    sound: UI_BUTTON_CLICK
     volume: 0.4
     pitch: 1.3
-  # Enable interaction sounds.
+  # Global sound switch, including click sounds configured in GUI files.
   enabled: true
-  # Global volume multiplier, multiplied by each sound's volume.
+  # Volume multiplier for all events; 0 mutes playback.
   global-volume: 0.5
-  # Global pitch multiplier, multiplied by each sound's pitch.
-  # sound uses Bukkit Sound enum names; volume and pitch are per-sound settings.
+  # Pitch multiplier for all events; 1.0 preserves each event pitch.
   global-pitch: 1.0
-  menu-open: {sound: "BLOCK_CHEST_OPEN", volume: 0.6, pitch: 1.0}
-  button-click: {sound: "UI_BUTTON_CLICK", volume: 0.4, pitch: 1.2}
-  thinking-start: {sound: "BLOCK_NOTE_BLOCK_CHIME", volume: 0.5, pitch: 1.5}
-  reasoning-done: {sound: "BLOCK_NOTE_BLOCK_BELL", volume: 0.4, pitch: 0.8}
-  answer: {sound: "ENTITY_EXPERIENCE_ORB_PICKUP", volume: 0.3, pitch: 1.0}
-  buy-success: {sound: "ENTITY_PLAYER_LEVELUP", volume: 0.7, pitch: 1.0}
-  buy-fail: {sound: "BLOCK_ANVIL_LAND", volume: 0.3, pitch: 0.5}
-  points-exhausted: {sound: "BLOCK_FIRE_EXTINGUISH", volume: 0.4, pitch: 0.8}
-  history-cleared: {sound: "BLOCK_LAVA_EXTINGUISH", volume: 0.4, pitch: 1.0}
+  # Opening a menu sound.
+  menu-open:
+    sound: BLOCK_CHEST_OPEN
+    volume: 0.6
+    pitch: 1.0
+  # Clicking a menu button sound.
+  button-click:
+    sound: UI_BUTTON_CLICK
+    volume: 0.4
+    pitch: 1.2
+  # Starting thinking sound.
+  thinking-start:
+    sound: BLOCK_NOTE_BLOCK_CHIME
+    volume: 0.5
+    pitch: 1.5
+  # Completing thinking text reception sound.
+  reasoning-done:
+    sound: BLOCK_NOTE_BLOCK_BELL
+    volume: 0.4
+    pitch: 0.8
+  # Presenting an answer sound.
+  answer:
+    sound: ENTITY_EXPERIENCE_ORB_PICKUP
+    volume: 0.3
+    pitch: 1.0
+  # Successful point purchase sound.
+  buy-success:
+    sound: ENTITY_PLAYER_LEVELUP
+    volume: 0.7
+    pitch: 1.0
+  # Failed point purchase sound.
+  buy-fail:
+    sound: BLOCK_ANVIL_LAND
+    volume: 0.3
+    pitch: 0.5
+  # Insufficient points sound.
+  points-exhausted:
+    sound: BLOCK_FIRE_EXTINGUISH
+    volume: 0.4
+    pitch: 0.8
+  # Clearing history sound.
+  history-cleared:
+    sound: BLOCK_LAVA_EXTINGUISH
+    volume: 0.4
+    pitch: 1.0

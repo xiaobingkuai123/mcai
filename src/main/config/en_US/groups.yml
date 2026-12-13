@@ -1,0 +1,174 @@
+# --------------------------------
+# McAI Groups and Options
+#
+# Combine connections, actual models, point costs and native request parameters into player options.
+# Configure an actual model and service before enabling disabled examples; consult the model-specific vendor documentation.
+#
+# GitHub: https://github.com/xiaobingkuai123/mcai
+# --------------------------------
+# Groups and options retain file order. permissions.yml controls access; enabling an option does not grant access to every player.
+# Group and option IDs start with a lowercase ASCII letter or digit and may also contain lowercase letters, digits, _ and -.
+# Each group supports name, description, enabled (default true) and options; options also support name, description and enabled.
+# name and the description text list affect presentation only.
+# Options require adapter, model and cost-points. adapter references config.yml; model is an actual vendor API model ID.
+# cost-points is the plugin point charge per request, a nonnegative integer; 0 charges no points.
+# thinking-state: enabled, disabled or provider-default. This validates intent; it does not generate or translate vendor controls.
+# disabled requires an explicit native disable value; low effort is not disabled. provider-default must omit explicit thinking controls.
+# thinking-display: none, summary or reasoning. Presentation depends on the vendor response and plugin parser support.
+# parameters is a YAML mapping converted to native JSON and merged into the request; objects merge recursively, arrays/scalars replace.
+# Do not set model, messages, input, contents, system, systemInstruction, stream, metadata, cachedContent,
+# continuationToken, previous_response_id, instructions, conversation or title in parameters; the plugin manages these fields.
+# Set the output limit appropriate to the protocol; native parameter mode does not fill it in automatically. Vendors reject unsupported parameters.
+# Summary display requires returned summary content; Gemini may use generationConfig.thinkingConfig.includeThoughts: true where supported.
+# chat/messages use max_tokens (some OpenAI Chat models use max_completion_tokens); responses uses max_output_tokens;
+# generate-content uses generationConfig.maxOutputTokens. Check the selected model documentation for fields and ranges.
+groups:
+  # OpenAI Responses example. max_output_tokens includes reasoning and visible output tokens counted against the output budget.
+  # Supported reasoning.effort values depend on the model; reasoning.summary: auto requests a summary, not full internal reasoning.
+  # Documentation: https://developers.openai.com/api/docs/guides/reasoning
+  high:
+    name: High reasoning
+    description:
+    - Choose a model and native request settings
+    enabled: true
+    options:
+      chatgpt:
+        name: ChatGPT high reasoning
+        description: []
+        enabled: true
+        adapter: openai
+        model: gpt-6.1-terra
+        cost-points: 6
+        thinking-state: enabled
+        thinking-display: summary
+        parameters:
+          max_output_tokens: 32768
+          reasoning:
+            effort: high
+            summary: auto
+  # DeepSeek Chat examples: max_tokens sets the output limit; thinking.type explicitly enables or disables thinking.
+  # reasoning_effort selects provider-supported effort; the plugin sends values unchanged without alias translation.
+  # API reference: https://api-docs.deepseek.com/api/create-chat-completion/
+  deepseek:
+    name: DeepSeek
+    options:
+      'off':
+        name: Thinking disabled
+        description: []
+        enabled: true
+        adapter: deepseek
+        model: deepseek-flash
+        cost-points: 1
+        thinking-state: disabled
+        thinking-display: none
+        parameters:
+          max_tokens: 4096
+          thinking:
+            type: disabled
+      low:
+        name: Low thinking
+        description: []
+        enabled: true
+        adapter: deepseek
+        model: deepseek-flash
+        cost-points: 2
+        thinking-state: enabled
+        thinking-display: reasoning
+        parameters:
+          max_tokens: 16000
+          thinking:
+            type: enabled
+          reasoning_effort: low
+      high:
+        name: High thinking
+        description: []
+        enabled: true
+        adapter: deepseek
+        model: deepseek-flash
+        cost-points: 4
+        thinking-state: enabled
+        thinking-display: reasoning
+        parameters:
+          max_tokens: 32768
+          thinking:
+            type: enabled
+          reasoning_effort: high
+  # Disabled by default. Set an actual model and confirm account, model and parameter support before enabling.
+  # generate-content uses generationConfig.maxOutputTokens; thinking controls belong in generationConfig.thinkingConfig.
+  # Choose thinkingBudget or thinkingLevel, not both. Supported values and whether budget 0 disables thinking depend on the model.
+  # Documentation: https://ai.google.dev/gemini-api/docs/thinking
+  gemini:
+    name: Gemini
+    options:
+      default:
+        name: Provider default
+        description: []
+        enabled: true
+        adapter: gemini
+        model: REPLACE_WITH_ACTUAL_MODEL_ID
+        cost-points: 3
+        thinking-state: provider-default
+        thinking-display: none
+        parameters:
+          generationConfig:
+            maxOutputTokens: 8192
+    enabled: false
+  # Disabled by default; supply an actual model before enabling. Messages requests require explicit max_tokens.
+  # Manual thinking uses thinking.type: enabled with budget_tokens smaller than max_tokens.
+  # Newer models may require thinking.type: adaptive; consult the model documentation rather than applying legacy budgets universally.
+  # Documentation: https://platform.claude.com/docs/en/build-with-claude/extended-thinking
+  anthropic:
+    name: Anthropic
+    options:
+      default:
+        name: Provider default
+        description: []
+        enabled: true
+        adapter: anthropic
+        model: REPLACE_WITH_ACTUAL_MODEL_ID
+        cost-points: 3
+        thinking-state: provider-default
+        thinking-display: none
+        parameters:
+          max_tokens: 8192
+    enabled: false
+  # Disabled by default; use a model installed in Ollama before enabling. Compatibility does not imply support for every OpenAI parameter.
+  # Documentation: https://docs.ollama.com/api/openai-compatibility
+  local:
+    name: Local model
+    options:
+      default:
+        name: Local Responses
+        description: []
+        enabled: true
+        adapter: ollama
+        model: REPLACE_WITH_ACTUAL_MODEL_ID
+        cost-points: 0
+        thinking-state: provider-default
+        thinking-display: none
+        parameters:
+          max_output_tokens: 4096
+    enabled: false
+  # Fast Responses example; reasoning.effort: none requires a model that explicitly supports it.
+  # When changing models, also check protocol, output budget and thinking controls; the plugin has no model capability allowlist.
+  openai:
+    name: OpenAI
+    description:
+    - Everyday answers with thinking explicitly disabled
+    options:
+      fast:
+        name: Fast answers
+        adapter: openai
+        model: gpt-6.1-terra
+        cost-points: 2
+        thinking-state: disabled
+        thinking-display: none
+        parameters:
+          max_output_tokens: 4096
+          reasoning:
+            effort: none
+
+# Gateway extensions: declare thinking-control beside parameters when native controls cannot express the gateway switch.
+# Example: thinking-control: {parameter: gateway.reasoning, enabled-value: true, disabled-value: false}
+# Set parameters.gateway.reasoning to the matching typed value. The declaration is never sent to the API.
+# Known native control fields retain their own validation and cannot be redefined by this declaration.

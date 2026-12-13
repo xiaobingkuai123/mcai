@@ -25,44 +25,23 @@ class EconomyRecordTest {
         record.finishPurchase(Integer.MAX_VALUE, true);
         assertEquals(Integer.MAX_VALUE, record.pointsBought);
     }
-    @Test void sessionLimitsUseGroupOverrideOrDefaultGroupValue() {
-        var yaml = new org.bukkit.configuration.file.YamlConfiguration();
-        yaml.set("permissions.groups.default.max-sessions", 10);
-        var vip = yaml.createSection("permissions.groups.vip");
-        assertEquals(10, EconomyManager.groupConfig("vip", vip).maxSessions);
-        vip.set("max-sessions", 30);
-        assertEquals(30, EconomyManager.groupConfig("vip", vip).maxSessions);
-        vip.set("max-sessions", 0);
-        assertEquals(1, EconomyManager.groupConfig("vip", vip).maxSessions);
-    }
+    @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory;
 
-    @Test void groupHistoryDefaultsAreIndependentOfLegacyGlobalKeys() {
-        var yaml = new org.bukkit.configuration.file.YamlConfiguration();
-        yaml.set("chat.max-history", 99);
-        var section = yaml.createSection("permissions.groups.default");
-        assertEquals(5, EconomyManager.groupConfig("default", section).maxHistory);
-        section.set("max-context-rounds", 12);
-        assertEquals(12, EconomyManager.groupConfig("default", section).maxHistory);
-        section.set("max-context-rounds", -1);
-        assertEquals(0, EconomyManager.groupConfig("default", section).maxHistory);
-    }
-    @Test void sessionLimitsUseLivePermissionsAndRetainLastResolvedPerPlayer() {
-        var config = new org.bukkit.configuration.file.YamlConfiguration();
-        config.set("permissions.groups.default.max-sessions", 3);
-        config.set("permissions.groups.vip.max-sessions", 7);
-        config.set("permissions.groups.admin.max-sessions", 11);
+    @Test void sessionLimitsUseCurrentPlansAndRetainLastResolvedPerPlayer() throws Exception {
+        java.nio.file.Files.createDirectories(directory.resolve("gui"));
+        for (String file : RuntimeConfiguration.FILES)
+            java.nio.file.Files.copy(java.nio.file.Path.of("src/main/resources", file), directory.resolve(file));
+        var config = RuntimeConfiguration.read(directory.toFile(), RuntimeConfiguration.load(directory.toFile(), "config.yml"), 1);
         var limits = new EconomyManager.SessionLimits();
         var player = java.util.UUID.randomUUID();
         var other = java.util.UUID.randomUUID();
-        assertEquals(3, limits.offline(player, config));
-        assertEquals(3, limits.online(other, config, ignored -> false).maxSessions);
-        assertEquals(7, limits.online(player, config, "mcai.group.vip"::equals).maxSessions);
-        assertEquals(7, limits.offline(player, config));
-        config.set("permissions.groups.vip.max-sessions", 9);
-        assertEquals(9, limits.online(player, config, "mcai.group.vip"::equals).maxSessions);
-        assertEquals(9, limits.offline(player, config));
-        assertEquals(3, limits.offline(other, config));
-        assertEquals(11, limits.online(player, config, ignored -> true).maxSessions);
-        assertEquals(3, limits.online(player, config, ignored -> false).maxSessions);
+        assertEquals(10, limits.offline(player, config));
+        assertEquals(30, limits.online(player, config, "mcai.group.vip"::equals).maxSessions);
+        assertEquals(30, limits.offline(player, config));
+        assertEquals(10, limits.offline(other, config));
+        assertEquals(100, limits.online(player, config, ignored -> true).maxSessions);
+        assertEquals(10, limits.online(player, config, ignored -> false).maxSessions);
+        assertEquals(5, EconomyManager.groupConfig(config.plan(ignored -> false)).maxHistory);
+        assertEquals(10, EconomyManager.groupConfig(config.plan("mcai.group.vip"::equals)).maxHistory);
     }
 }

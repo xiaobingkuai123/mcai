@@ -75,22 +75,39 @@ class ConversationTitleServiceTest {
                     assertTrue(prompt.toString().contains("Answer"));
                     boolean gemini = ex.provider().equals("gemini");
                     var params = gemini ? payload.getAsJsonObject("generationConfig") : payload;
-                    assertEquals(64, params.get(ex.tokenKey()).getAsInt());
+                    assertEquals(100, params.get(ex.tokenKey()).getAsInt());
                     if (!gemini) {
                         assertEquals(ex.model(), payload.get("model").getAsString());
                         assertFalse(payload.get("stream").getAsBoolean());
                     }
                     assertEquals(ex.provider().equals("anthropic"), payload.has("system"));
                     assertFalse(payload.has("temperature"));
-                    if (ex.provider().equals("anthropic")) {
-                        assertEquals("disabled", payload.getAsJsonObject("thinking").get("type").getAsString());
-                    } else assertFalse(payload.has("thinking"));
-                    if (gemini) assertEquals(.2, params.get("temperature").getAsDouble());
+                    assertFalse(payload.has("thinking"));
+                    if (gemini) assertFalse(params.has("temperature"));
                     for (String key : List.of("title", "reasoning", "reasoning_effort", "cachedContent", "stream_options")) {
                         assertFalse(payload.has(key), key);
                     }
                     assertEquals(title.substring(0, 24), finished(sessions, owner, id, "READY").title());
                 } finally { server.stop(0); }
+            }
+        }
+    }
+
+    @Test void sameModelProtocolOverridesUseActualAdapterProtocolIds() throws Exception {
+        var settings=new ConversationTitleService.Settings(ConversationTitleService.Mode.SAME_MODEL,28,80,null,"{}",java.util.Map.of(
+            "chat","{\"reasoning_effort\":\"none\"}","responses","{\"reasoning\":{\"effort\":\"none\"}}",
+            "messages","{\"thinking\":{\"type\":\"disabled\"}}","generate-content","{\"generationConfig\":{\"thinkingConfig\":{\"thinkingBudget\":0}}}"));
+        assertEquals(80,JsonParser.parseString(settings.parametersFor("chat-completions","deepseek")).getAsJsonObject().get("max_tokens").getAsInt());
+        for(ApiAdapter adapter:List.of(new OpenAIAdapter(5),new OpenAIResponsesAdapter(5),new AnthropicAdapter(5),new GeminiAdapter(5))) {
+            String protocol=adapter.protocolId();settings.validateTarget(protocol,"generic");
+            var request=adapter.buildRequest("http://127.0.0.1:1","","unknown-title-model",List.of(new ApiAdapter.Message("user","title")),new ApiRequestOptions(.2,1,80,5,0,false,false,0,null,null,false,"none",false,settings.parametersFor(protocol)));
+            var body=NativeConfigurationTest.body(request);
+            switch(protocol) {
+                case "chat-completions"->{assertEquals("none",body.get("reasoning_effort").getAsString());assertEquals(80,body.get("max_completion_tokens").getAsInt());}
+                case "responses"->{assertEquals("none",body.getAsJsonObject("reasoning").get("effort").getAsString());assertEquals(80,body.get("max_output_tokens").getAsInt());}
+                case "messages"->{assertEquals("disabled",body.getAsJsonObject("thinking").get("type").getAsString());assertEquals(80,body.get("max_tokens").getAsInt());}
+                case "generate-content"->{assertEquals(0,body.getAsJsonObject("generationConfig").getAsJsonObject("thinkingConfig").get("thinkingBudget").getAsInt());assertEquals(80,body.getAsJsonObject("generationConfig").get("maxOutputTokens").getAsInt());}
+                default->fail(protocol);
             }
         }
     }
@@ -205,11 +222,16 @@ class ConversationTitleServiceTest {
             assertEquals("NOT_STARTED", sessions.getConversation(owner, untouched.id()).join().titleStatus());
             assertFalse(captured.isDone());
 
-            config.set(mode, "deepseek");
+            config.set(mode, "connection");
             assertThrows(IllegalArgumentException.class, () -> ConversationTitleService.Settings.read(config));
             config.set("ai.adapters.deepseek.base-url", url(server));
             config.set("ai.adapters.deepseek.api-key", "test-key");
-            config.set("ai.sessions.title.deepseek-model", "title-model");
+            config.set("ai.sessions.title.adapter","custom-titles");
+            config.set("ai.sessions.title.model", "title-model");
+            config.set("ai.adapters.custom-titles.provider","deepseek");
+            config.set("ai.adapters.custom-titles.api-type","chat");
+            config.set("ai.adapters.custom-titles.base-url",url(server));
+            config.set("ai.adapters.custom-titles.api-key","test-key");
             var settings = ConversationTitleService.Settings.read(config);
             var claim = titles.claim(owner, untouched.id(), "Question", settings.maxLength()).join();
             titles.generate(claim, settings, current, "Question", "Answer", false, null);
@@ -228,7 +250,7 @@ class ConversationTitleServiceTest {
              var titles = new ConversationTitleService(sessions, () -> fail("Unexpected second request"), Logger.getAnonymousLogger())) {
             for (var owner : List.of(ConversationOwner.console(), ConversationOwner.publicAi(),
                     ConversationOwner.player(java.util.UUID.randomUUID()))) {
-                for (var mode : List.of(ConversationTitleService.Mode.SAME_MODEL, ConversationTitleService.Mode.DEEPSEEK)) {
+                for (var mode : List.of(ConversationTitleService.Mode.SAME_MODEL, ConversationTitleService.Mode.CONNECTION)) {
                     var settings = new ConversationTitleService.Settings(mode, 28, 20, target);
                     for (String missing : java.util.Arrays.asList(null, "   ", "***")) {
                         var ref = sessions.deleteAllConversations(owner).join();

@@ -46,8 +46,13 @@ public class OpenAIResponsesAdapter implements ApiAdapter {
             a.add(item);
         }
         JsonObject b=new JsonObject();b.addProperty("model",model);b.add("input",a);b.addProperty("max_output_tokens",o.maxTokens());b.addProperty("stream",o.streaming());
-        if(o.thinkingEnabled()){JsonObject r=new JsonObject();r.addProperty("effort",o.reasoningEffort());if(summaryEnabled&&summaryModels.contains(model))r.addProperty("summary",summaryLevel);b.add("reasoning",r);}
-        return HttpRequest.newBuilder().uri(URI.create(endpoint)).header("Content-Type","application/json").header("Authorization","Bearer "+key).timeout(Duration.ofSeconds(o.timeoutSeconds())).POST(HttpRequest.BodyPublishers.ofString(b.toString())).build();
+        if(o.parameters()!=null) { b.remove("max_output_tokens"); NativeParameters.merge(b,o.parameters()); }
+        else if(o.thinkingEnabled()) {JsonObject r=new JsonObject();r.addProperty("effort",o.reasoningEffort());if(summaryEnabled)r.addProperty("summary",summaryLevel);b.add("reasoning",r);}
+        return authenticated(HttpRequest.newBuilder().uri(URI.create(endpoint)), key).header("Content-Type","application/json").timeout(Duration.ofSeconds(o.timeoutSeconds())).POST(HttpRequest.BodyPublishers.ofString(b.toString())).build();
+    }
+    private static HttpRequest.Builder authenticated(HttpRequest.Builder builder,String key) {
+        if(key!=null&&!key.isBlank())builder.header("Authorization","Bearer "+key);
+        return builder;
     }
     @Override public AdapterResponse parseResponse(String text) throws cn.xiaobingkuai123.mcai.AiStreamClient.ProtocolException {
         try { return parsePayload(text); }

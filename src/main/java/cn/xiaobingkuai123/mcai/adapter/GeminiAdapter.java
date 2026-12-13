@@ -63,7 +63,7 @@ public class GeminiAdapter implements ApiAdapter {
         if (continuationToken == null) generation.addProperty("maxOutputTokens", options.maxTokens());
         generation.addProperty("temperature", options.temperature());
         generation.addProperty("topP", options.topP());
-        generation.add("thinkingConfig", thinkingConfig(model, options));
+        if(options.parameters()==null) generation.add("thinkingConfig", thinkingConfig(model, options));
         JsonObject body = new JsonObject();
         if (continuationToken != null) body.addProperty("continuationToken", continuationToken);
         if (options.cachedContent() != null && !options.cachedContent().isBlank()) {
@@ -77,29 +77,18 @@ public class GeminiAdapter implements ApiAdapter {
             body.add("systemInstruction", system);
         }
         body.add("contents", contents); body.add("generationConfig", generation);
+        if(options.parameters()!=null) { body.remove("generationConfig"); NativeParameters.merge(body,options.parameters()); }
         String url = baseUrl.replaceAll("/$", "") + "/v1beta/models/"
                 + (model.startsWith("models/") ? model.substring(7) : model) + ":generateContent";
-        return HttpRequest.newBuilder(URI.create(url)).header("Content-Type", "application/json")
-                .header("x-goog-api-key", key).timeout(timeout)
+        return authenticated(HttpRequest.newBuilder(URI.create(url)), key).header("Content-Type", "application/json")
+                .timeout(timeout)
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
     }
 
     static JsonObject thinkingConfig(String model, ApiRequestOptions options) {
         JsonObject config = new JsonObject();
         config.addProperty("includeThoughts", options.includeThoughts());
-        var capabilities = ModelCapabilities.gemini(model);
-        if (!capabilities.levels().isEmpty()) {
-            String level = options.thinkingEnabled()
-                    ? ModelCapabilities.normalize(options.reasoningEffort()) : capabilities.minimumLevel();
-            if (!capabilities.levels().contains(level)) {
-                throw new IllegalArgumentException("Unsupported thinkingLevel '" + level + "' for Gemini model '"
-                        + model + "'. Supported values: " + capabilities.levels());
-            }
-            config.addProperty("thinkingLevel", level);
-        } else {
-            int budget = options.thinkingEnabled() ? Math.min(options.maxTokens(), options.thinkingBudget()) : 0;
-            config.addProperty("thinkingBudget", Math.max(capabilities.minimumBudget(), budget));
-        }
+        config.addProperty("thinkingBudget",options.thinkingEnabled()?options.thinkingBudget():0);
         return config;
     }
 
@@ -116,6 +105,10 @@ public class GeminiAdapter implements ApiAdapter {
         String value = nullableText(object, key); return value == null ? "" : value;
     }
 
+    private static HttpRequest.Builder authenticated(HttpRequest.Builder builder,String key) {
+        if(key!=null&&!key.isBlank())builder.header("x-goog-api-key",""+key);
+        return builder;
+    }
     @Override public AdapterResponse parseResponse(String text) throws cn.xiaobingkuai123.mcai.AiStreamClient.ProtocolException {
         try { return parsePayload(text); }
         catch (cn.xiaobingkuai123.mcai.AiStreamClient.ProtocolException e) { throw e; }

@@ -212,7 +212,7 @@ class ProviderThinkingFlowTest {
         var messages=new ArrayList<ApiAdapter.Message>(); messages.add(new ApiAdapter.Message("user","q")); messages.addAll(response.contentBlocks());
         var request=a.buildRequest("https://api.anthropic.com","key","claude-opus-5-5",messages,new ApiRequestOptions(.7,1,8192,5,0,false,false,2048,"low",null,false,"none"));
         var json=JsonParser.parseString(BatchFixRegressionTest.body(request)).getAsJsonObject();
-        assertEquals("adaptive",json.getAsJsonObject("thinking").get("type").getAsString()); assertEquals("omitted",json.getAsJsonObject("thinking").get("display").getAsString());
+        assertEquals("disabled",json.getAsJsonObject("thinking").get("type").getAsString()); assertFalse(json.getAsJsonObject("thinking").has("display"));
         assertEquals("opaque+/=",json.getAsJsonArray("messages").get(1).getAsJsonObject().getAsJsonArray("content").get(0).getAsJsonObject().get("signature").getAsString());
     }
 

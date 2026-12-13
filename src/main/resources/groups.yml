@@ -1,0 +1,174 @@
+# --------------------------------
+# McAI AI 组与选项配置
+#
+# 将连接、实际模型、积分费用与原生请求参数组合成玩家可选项。
+# 默认禁用的示例需先配置实际型号和服务后再启用；厂商能力以具体模型文档为准。
+#
+# 项目：https://github.com/xiaobingkuai123/mcai
+# --------------------------------
+# 组和选项按文件顺序读取；访问权限由 permissions.yml 决定，启用选项不代表所有玩家都能访问。
+# 组与选项 ID 必须以小写 ASCII 字母或数字开头，其余字符可使用小写字母、数字、_、-。
+# 每组支持 name、description、enabled（省略为 true）、options；每个选项也支持 name、description、enabled。
+# name 和 description 仅用于显示；description 是文本列表。
+# 选项必须填写 adapter、model、cost-points；adapter 引用 config.yml 的连接，model 为厂商实际 API 型号。
+# cost-points 是每次请求的插件积分，必须为非负整数，0 表示不收积分。
+# thinking-state 可为 enabled、disabled、provider-default；只用于校验语义，不替你生成或翻译厂商参数。
+# disabled 需要明确的原生关闭值；低思考强度不等于关闭。provider-default 不得同时设置显式思考控制。
+# thinking-display 可为 none、summary、reasoning，仅控制显示；内容取决于厂商响应和插件解析能力。
+# parameters 是 YAML 映射，转换为原生 JSON 后合并进请求；对象递归合并，数组和标量整体替换。
+# 不要在 parameters 设置 model、messages、input、contents、system、systemInstruction、stream、metadata、
+# cachedContent、continuationToken、previous_response_id、instructions、conversation 或 title；这些字段由插件管理。
+# 必须按协议设置输出上限，插件不会在原生参数模式下自动补全；不支持的参数由厂商拒绝。
+# summary 展示需要厂商返回摘要；Gemini 可按模型支持情况设置 generationConfig.thinkingConfig.includeThoughts: true。
+# chat/messages 使用 max_tokens（部分 OpenAI Chat 型号使用 max_completion_tokens），responses 使用 max_output_tokens，
+# generate-content 使用 generationConfig.maxOutputTokens；具体字段与范围以所选模型文档为准。
+groups:
+  # OpenAI Responses 示例。max_output_tokens 包括思考、可见输出等计入输出预算的 token。
+  # reasoning.effort 的可用值因模型而异；reasoning.summary: auto 请求摘要，不是完整内部推理。
+  # 官方说明：https://developers.openai.com/api/docs/guides/reasoning
+  high:
+    name: 复杂问题
+    description:
+    - 更高输出预算和思考强度，消耗更多积分
+    enabled: true
+    options:
+      chatgpt:
+        name: ChatGPT 高思考
+        description: []
+        enabled: true
+        adapter: openai
+        model: gpt-6.1-terra
+        cost-points: 6
+        thinking-state: enabled
+        thinking-display: summary
+        parameters:
+          max_output_tokens: 32768
+          reasoning:
+            effort: high
+            summary: auto
+  # DeepSeek Chat 示例：max_tokens 设置输出上限，thinking.type 明确启用或关闭思考。
+  # reasoning_effort 控制厂商支持的思考强度；插件原样发送，不转换别名。
+  # 官方参数：https://api-docs.deepseek.com/api/create-chat-completion/
+  deepseek:
+    name: DeepSeek
+    options:
+      'off':
+        name: 关闭思考
+        description: []
+        enabled: true
+        adapter: deepseek
+        model: deepseek-flash
+        cost-points: 1
+        thinking-state: disabled
+        thinking-display: none
+        parameters:
+          max_tokens: 4096
+          thinking:
+            type: disabled
+      low:
+        name: 低思考
+        description: []
+        enabled: true
+        adapter: deepseek
+        model: deepseek-flash
+        cost-points: 2
+        thinking-state: enabled
+        thinking-display: reasoning
+        parameters:
+          max_tokens: 16000
+          thinking:
+            type: enabled
+          reasoning_effort: low
+      high:
+        name: 高思考
+        description: []
+        enabled: true
+        adapter: deepseek
+        model: deepseek-flash
+        cost-points: 4
+        thinking-state: enabled
+        thinking-display: reasoning
+        parameters:
+          max_tokens: 32768
+          thinking:
+            type: enabled
+          reasoning_effort: high
+  # 默认禁用；先填写实际 model，并确认账号、模型与参数可用，再设置 enabled: true。
+  # generate-content 使用 generationConfig.maxOutputTokens，思考控制位于 generationConfig.thinkingConfig。
+  # thinkingBudget 与 thinkingLevel 二选一；支持范围与能否用预算 0 关闭思考由具体模型决定。
+  # 官方说明：https://ai.google.dev/gemini-api/docs/thinking
+  gemini:
+    name: Gemini
+    options:
+      default:
+        name: 服务端默认行为
+        description: []
+        enabled: true
+        adapter: gemini
+        model: REPLACE_WITH_ACTUAL_MODEL_ID
+        cost-points: 3
+        thinking-state: provider-default
+        thinking-display: none
+        parameters:
+          generationConfig:
+            maxOutputTokens: 8192
+    enabled: false
+  # 默认禁用；填写实际型号后再启用。Messages 请求需明确设置 max_tokens。
+  # 手动思考使用 thinking.type: enabled 和 budget_tokens，后者必须小于 max_tokens。
+  # 新版模型可能要求 thinking.type: adaptive；请按具体型号文档配置，勿将旧式预算用于所有型号。
+  # 官方说明：https://platform.claude.com/docs/en/build-with-claude/extended-thinking
+  anthropic:
+    name: Anthropic
+    options:
+      default:
+        name: 服务端默认行为
+        description: []
+        enabled: true
+        adapter: anthropic
+        model: REPLACE_WITH_ACTUAL_MODEL_ID
+        cost-points: 3
+        thinking-state: provider-default
+        thinking-display: none
+        parameters:
+          max_tokens: 8192
+    enabled: false
+  # 默认禁用；填写 Ollama 中已安装的模型名后再启用。兼容接口不保证支持所有 OpenAI 参数。
+  # 官方说明：https://docs.ollama.com/api/openai-compatibility
+  local:
+    name: 本地模型
+    options:
+      default:
+        name: 本地 Responses
+        description: []
+        enabled: true
+        adapter: ollama
+        model: REPLACE_WITH_ACTUAL_MODEL_ID
+        cost-points: 0
+        thinking-state: provider-default
+        thinking-display: none
+        parameters:
+          max_output_tokens: 4096
+    enabled: false
+  # 快速 Responses 示例；reasoning.effort: none 仅适用于明确支持该值的型号。
+  # 更换型号时请同时核对协议、输出预算和思考参数，插件没有模型能力白名单。
+  openai:
+    name: OpenAI
+    description:
+    - 日常问答，明确关闭思考
+    options:
+      fast:
+        name: 快速回答
+        adapter: openai
+        model: gpt-6.1-terra
+        cost-points: 2
+        thinking-state: disabled
+        thinking-display: none
+        parameters:
+          max_output_tokens: 4096
+          reasoning:
+            effort: none
+
+# 自定义网关使用插件未知的思考开关时，在 parameters 同级声明 thinking-control。
+# 示例：thinking-control: {parameter: gateway.reasoning, enabled-value: true, disabled-value: false}
+# parameters.gateway.reasoning 必须匹配思考状态与 JSON 类型；声明自身不会发送到 API。
+# 已知原生控制字段仍按各字段语义校验，不能通过扩展声明重新定义。

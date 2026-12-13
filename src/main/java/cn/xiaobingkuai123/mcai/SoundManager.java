@@ -5,6 +5,7 @@ import org.bukkit.entity.Player;
 
 public class SoundManager {
     private final McAI plugin;
+    private ConfigurationSection configuration;
     volatile boolean enabled;
     volatile float globalVolume;
     volatile float globalPitch;
@@ -15,7 +16,8 @@ public class SoundManager {
     }
 
     public void reload() {
-        ConfigurationSection soundsSection = plugin.getConfig().getConfigurationSection("sounds");
+        configuration=plugin.getConfig();
+        ConfigurationSection soundsSection = configuration.getConfigurationSection("sounds");
         if (soundsSection == null) {
             enabled = true; globalVolume = 0.5f; globalPitch = 1.0f; return;
         }
@@ -36,8 +38,12 @@ public class SoundManager {
 
     void play(Player player, String configKey) {
         if (!enabled || player == null || !player.isOnline()) return;
-        ConfigurationSection soundSection = plugin.getConfig().getConfigurationSection("sounds." + configKey);
+        ConfigurationSection soundSection = configuration.getConfigurationSection("sounds." + configKey);
         if (soundSection == null) return;
+        playConfigured(player,soundSection);
+    }
+    void playConfigured(Player player,ConfigurationSection soundSection) {
+        if(!enabled||player==null||!player.isOnline()||!soundSection.getBoolean("enabled",true))return;
         String soundName = soundSection.getString("sound");
         if (soundName == null || soundName.isEmpty()) return;
         try {

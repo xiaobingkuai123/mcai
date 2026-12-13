@@ -7,7 +7,7 @@
 
     <groupId>cn.xiaobingkuai123</groupId>
     <artifactId>mcai</artifactId>
-    <version>1.0.3</version>
+    <version>1.0.4</version>
     <packaging>jar</packaging>
 
     <name>McAI</name>
@@ -120,6 +120,10 @@
                 <directory>src/main/resources</directory>
                 <excludes>
                     <exclude>config.yml</exclude>
+                    <exclude>groups.yml</exclude>
+                    <exclude>permissions.yml</exclude>
+                    <exclude>gui/java.yml</exclude>
+                    <exclude>gui/bedrock.yml</exclude>
                     <exclude>plugin.yml</exclude>
                 </excludes>
             </resource>
@@ -130,7 +134,13 @@
             </resource>
             <resource>
                 <directory>${mcai.config.directory}</directory>
-                <includes><include>config.yml</include></includes>
+                <includes>
+                    <include>config.yml</include>
+                    <include>groups.yml</include>
+                    <include>permissions.yml</include>
+                    <include>gui/java.yml</include>
+                    <include>gui/bedrock.yml</include>
+                </includes>
             </resource>
         </resources>
         <plugins>

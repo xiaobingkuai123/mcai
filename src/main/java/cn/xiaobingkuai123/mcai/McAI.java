@@ -4,7 +4,6 @@ import cn.xiaobingkuai123.mcai.adapter.*;
 import net.milkbowl.vault.economy.Economy;
 import org.bukkit.Bukkit;
 import org.bukkit.command.PluginCommand;
-import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.RegisteredServiceProvider;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -17,11 +16,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class McAI extends JavaPlugin {
     private static McAI instance;
+    volatile RuntimeConfiguration runtime;
     private volatile org.bukkit.configuration.file.FileConfiguration acceptedConfiguration;
     private final ThreadLocal<org.bukkit.configuration.file.FileConfiguration> candidateConfiguration = new ThreadLocal<>();
     @Override public org.bukkit.configuration.file.FileConfiguration getConfig() {
         var candidate = candidateConfiguration.get();
-        return candidate != null ? candidate : acceptedConfiguration != null ? acceptedConfiguration : super.getConfig();
+        var current=runtime;
+        return candidate != null ? candidate : current!=null&&current.configuration()!=null?current.configuration():acceptedConfiguration != null ? acceptedConfiguration : super.getConfig();
     }
     private volatile java.net.http.HttpClient httpClient;
     private Economy economy;
@@ -33,11 +34,6 @@ public class McAI extends JavaPlugin {
     SchedulerAdapter schedulerAdapter;
     final AtomicBoolean isReloading = new AtomicBoolean(false);
 
-    volatile int apiTimeoutSeconds;
-    volatile int thinkDelayTicks;
-    volatile int consoleMaxHistory;
-    volatile boolean logToConsole;
-    volatile ConversationHistory.Mode historyMode;
 
     final Map<UUID, ConversationHistory> conversationMemories = new ConcurrentHashMap<>();
 
@@ -46,17 +42,11 @@ public class McAI extends JavaPlugin {
     ConversationTitleService titles;
     final Map<UUID, Long> activeSessionIds = new ConcurrentHashMap<>();
     GeminiCachedContentManager geminiCachedContentManager;
-    volatile int normalCostPoints;
-    volatile int normalThinkCostPoints;
-    volatile int proCostPoints;
-    volatile int proThinkCostPoints;
-    volatile double costPerPoint;
-    volatile int maxBuyPerDay;
-    volatile boolean rateLimitEnabled;
-    volatile int ratePerMinute;
-    volatile boolean dailyLimitEnabled;
-    volatile boolean economyEnabled;
     volatile Map<String, PersonalMode> personalModes = Map.of();
+    Map<String,PersonalMode> requestModes() {
+        var current=runtime;
+        return current!=null&&current.configuration()!=null?current.requests():personalModes;
+    }
     private final Map<UUID, Object> playerHistoryLocks = new ConcurrentHashMap<>();
     private final Map<UUID, Long> playerHistoryGenerations = new ConcurrentHashMap<>();
     Object playerHistoryLock(UUID id) { return playerHistoryLocks.computeIfAbsent(id, ignored -> new Object()); }
@@ -69,7 +59,8 @@ public class McAI extends JavaPlugin {
 
     record PersonalMode(String provider, ApiAdapter adapter, String apiKey, String baseUrl,
             String model, int maxTokens, boolean thinking, String strengthType, int thinkingBudget,
-            String strengthValue, String display) {
+            String strengthValue, String display, String nativeParameters, int cost, long version, org.bukkit.configuration.ConfigurationSection configuration, RuntimeConfiguration.Connection connection) {
+        @Override public String toString(){return "RequestOption[connection="+provider+", model="+model+", version="+version+"]";}
         String reasoningEffort() { return "budget".equals(strengthType) ? null : strengthValue; }
     }
 
@@ -83,8 +74,8 @@ public class McAI extends JavaPlugin {
 
     final Map<UUID, String> waitingInputType = new ConcurrentHashMap<>();
     final java.util.Map<UUID, java.util.function.Consumer<String>> sessionRenameInputs = new java.util.concurrent.ConcurrentHashMap<>();
+    final Map<UUID, Long> inputVersions=new ConcurrentHashMap<>();
     final Map<UUID, String> selectedChatMode = new ConcurrentHashMap<>();
-    final Map<UUID, Boolean> isProMode = new ConcurrentHashMap<>();
 
     // 每个请求一个 token，防止旧 worker 的 finally 误删新请求的占位。
     final Map<UUID, Object> activePlayerRequests = new ConcurrentHashMap<>();
@@ -94,7 +85,7 @@ public class McAI extends JavaPlugin {
     @Override
     public void onEnable() {
         instance = this;
-        saveDefaultConfig();
+        initializeConfigurationFiles();
         languageManager = new LanguageManager(this);
         soundManager = new SoundManager(this);
         try {
@@ -123,10 +114,8 @@ public class McAI extends JavaPlugin {
             schedulerAdapter.runTask(getServer().getConsoleSender(), () -> getServer().getPluginManager().disablePlugin(this));
             return null;
         });
-        httpClient = java.net.http.HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(apiTimeoutSeconds))
-                .build();
-        geminiCachedContentManager = new GeminiCachedContentManager(httpClient, apiTimeoutSeconds);
+        httpClient=runtime.http;
+        geminiCachedContentManager=runtime.cache;
         if (Bukkit.getPluginManager().getPlugin("floodgate") != null) {
             floodgateApi = FloodgateApi.getInstance();
             floodgateEnabled = true;
@@ -169,18 +158,36 @@ public class McAI extends JavaPlugin {
         rateLimiter.close();
         waitingInputType.clear();
         selectedChatMode.clear();
-        isProMode.clear();
+        inputVersions.clear();
+        sessionViews.clear();
+        sessionRenameInputs.clear();
+        for(var generation=runtime;generation!=null;generation=generation.previous) {
+            if(generation.cache!=null)generation.cache.close();
+            if(generation.http!=null)generation.http.shutdownNow();
+        }
         if (geminiCachedContentManager != null) geminiCachedContentManager.close();
+        if(httpClient!=null)httpClient.shutdownNow();
         httpClient = null;
     }
 
+    private void initializeConfigurationFiles() {
+        var folder = getDataFolder();
+        boolean existingInstallation = folder.exists() && (folder.list() == null || folder.list().length > 0);
+        if (existingInstallation) {
+            RuntimeConfiguration.requireFiles(folder);
+            return;
+        }
+        for (String file : RuntimeConfiguration.FILES) saveResource(file, false);
+    }
     java.io.File pluginFile() { return getFile(); }
 
     public static McAI getInstance() { return instance; }
     public Economy getEconomy() { return economy; }
     public FloodgateApi getFloodgateApi() { return floodgateApi; }
     public boolean isFloodgateEnabled() { return floodgateEnabled; }
-    public java.net.http.HttpClient getHttpClient() { return httpClient; }
+    LanguageManager languages(){var current=runtime;return current!=null&&current.languages!=null?current.languages:languageManager;}
+    SoundManager sounds(){var current=runtime;return current!=null&&current.sounds!=null?current.sounds:soundManager;}
+    public java.net.http.HttpClient getHttpClient() { var current=runtime;return current!=null&&current.http!=null?current.http:httpClient; }
 
     boolean initializeEconomy() {
         RegisteredServiceProvider<Economy> provider = Bukkit.getServicesManager().getRegistration(Economy.class);
@@ -190,134 +197,66 @@ public class McAI extends JavaPlugin {
     }
 
     void refreshConfigurationCache() {
-        super.reloadConfig();
-        applyConfigurationCandidate(super.getConfig());
+        var candidate=new org.bukkit.configuration.file.YamlConfiguration();
+        try {candidate=RuntimeConfiguration.load(getDataFolder(),"config.yml");}
+        catch(Exception failure){throw new IllegalArgumentException("config.yml: unable to parse configuration",failure);}
+        applyConfigurationCandidate(candidate);
     }
 
-    void applyConfigurationCandidate(org.bukkit.configuration.file.FileConfiguration candidate) {
+    synchronized void applyConfigurationCandidate(org.bukkit.configuration.file.FileConfiguration candidate) {
+        publishConfiguration(prepareConfigurationCandidate(candidate));
+    }
+
+    RuntimeConfiguration prepareConfigurationCandidate(org.bukkit.configuration.file.FileConfiguration candidate) {
         candidateConfiguration.set(candidate);
         Map<String, PersonalMode> nextModes = new LinkedHashMap<>();
+        RuntimeConfiguration next;
         try {
-            requireSection("ai"); requireSection("ai.adapters"); requireSection("ai.adapters.request"); requireSection("ai.personal");
-            for (String mode : List.of("normal", "normal-thinking", "advanced", "advanced-thinking")) {
-                PersonalMode next = readPersonalMode(requireSection("ai.personal.modes." + mode));
-                validateDisplay(next); validateRequest(next.adapter(), next.apiKey(), next.baseUrl(), next.model(), next.maxTokens(), next.thinking(), next.thinkingBudget(), next.reasoningEffort(), next.display());
-                nextModes.put(mode, next);
+            for(String path:List.of("ai.request","ai.personal","ai.public","ai.sessions"))
+                if(!candidate.isConfigurationSection(path))throw RuntimeConfiguration.error("config.yml:"+path,"required section missing");
+            next=RuntimeConfiguration.read(getDataFolder(),candidate,runtime==null?1:runtime.version+1);
+            for(var option:next.options.values()) {
+                var connection=next.connections.get(option.adapter());
+                var adapter=createAdapter(option.adapter());
+                nextModes.put(option.key(),new PersonalMode(connection.id(),adapter,connection.key(),connection.base(),option.model(),32768,
+                    !"disabled".equals(option.state()),"native",0,null,option.display(),option.parameters(),option.cost(),next.version,candidate,connection));
             }
-            PublicAiManager.Settings.read(this);
-            StreamFlushPolicy.bufferPoints(candidate, "ai.personal.streaming.reasoning-buffer-code-points");
-            validateDisplayModes(nextModes);
+            StreamFlushPolicy.bufferPoints(candidate,"ai.personal.streaming.reasoning-buffer-code-points");
             SessionDisplay.zone(candidate, java.time.ZoneId.systemDefault());
-            ConversationTitleService.Settings.read(candidate);
-        } catch (RuntimeException failure) {
-            candidateConfiguration.remove();
-            throw failure;
-        }
-        acceptedConfiguration = candidateConfiguration.get();
+            var titleSettings=ConversationTitleService.Settings.read(candidate);
+            if(titleSettings.mode()==ConversationTitleService.Mode.CONNECTION) {
+                var target=titleSettings.deepSeek();titleSettings.validateTarget(target.adapter().protocolId(),target.connection().provider());
+            } else if(titleSettings.mode()==ConversationTitleService.Mode.SAME_MODEL) {
+                for(var option:next.options.values()) {var connection=next.connections.get(option.adapter());titleSettings.validateTarget(connection.protocol(),connection.provider());}
+            }
+            var publicCandidate=PublicAiManager.Settings.read(this);
+            if(titleSettings.mode()==ConversationTitleService.Mode.SAME_MODEL) {
+                var connection=publicCandidate.profile().connection();titleSettings.validateTarget(connection.protocol(),connection.provider());
+            }
+        } catch(Exception failure) {candidateConfiguration.remove();throw new IllegalArgumentException(failure.getMessage(),failure);}
+        next.prepare(candidate,nextModes);
+        // Prepare resources before making the generation visible. Old clients stay usable.
+        try {
+            next.languages=languageManager==null?null:new LanguageManager(this);
+            next.sounds=soundManager==null?null:new SoundManager(this);
+            next.publicSettings=PublicAiManager.Settings.read(this);
+            next.titles=ConversationTitleService.Settings.read(candidate);
+            next.http=java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(Math.max(1,candidate.getInt("ai.request.timeout-seconds",120)))).build();
+            next.cache=new GeminiCachedContentManager(next.http,Math.max(1,candidate.getInt("ai.request.timeout-seconds",120)));
+        } catch(RuntimeException failure){candidateConfiguration.remove();throw failure;}
         candidateConfiguration.remove();
-        requireSection("ai");
-        requireSection("ai.adapters");
-        ConfigurationSection request = requireSection("ai.adapters.request");
-        apiTimeoutSeconds = Math.max(1, request.getInt("timeout-seconds", 120));
-
-        var personal = requireSection("ai.personal");
-        consoleMaxHistory = Math.max(0, personal.getInt("console.max-context-rounds", 30));
-        logToConsole = personal.getBoolean("console.log-to-console", false);
-        String historyModeName = getConfig().getString("ai.sessions.context.mode", "sliding");
-        historyMode = "accumulate".equalsIgnoreCase(historyModeName) ? ConversationHistory.Mode.ACCUMULATE : ConversationHistory.Mode.SLIDING;
-
-        thinkDelayTicks = Math.max(0, personal.getInt("streaming.answer-delay-ticks", 20));
-
-        personalModes = Map.copyOf(nextModes);
-
-        normalCostPoints = getConfig().getInt("points.normal-cost", 1);
-        normalThinkCostPoints = getConfig().getInt("points.normal-think-cost", 2);
-        proCostPoints = getConfig().getInt("points.pro-cost", 3);
-        proThinkCostPoints = getConfig().getInt("points.pro-think-cost", 6);
-        costPerPoint = getConfig().getDouble("points.cost-per-point", 100.0);
-        maxBuyPerDay = getConfig().getInt("points.max-buy-per-day", 20);
-        rateLimitEnabled = getConfig().getBoolean("rate-limit.enabled", true);
-        ratePerMinute = getConfig().getInt("rate-limit.per-minute", 3);
-        dailyLimitEnabled = getConfig().getBoolean("daily-limit.enabled", true);
-        economyEnabled = (economy != null);
-
-        if (soundManager != null) soundManager.reload();
+        return next;
     }
 
-    private ConfigurationSection requireSection(String path) {
-        var section = getConfig().getConfigurationSection(path);
-        if (section == null) throw new IllegalArgumentException("Missing configuration section: " + path);
-        return section;
+    synchronized void publishConfiguration(RuntimeConfiguration next) {
+        // Validation and resource preparation finish before this generation is published.
+        next.previous = runtime;
+        personalModes = next.requests();
+        languageManager = next.languages;
+        soundManager = next.sounds;
+        acceptedConfiguration = next.configuration();
+        runtime = next;
     }
-
-    private PersonalMode readPersonalMode(ConfigurationSection section) {
-        String provider = requireText(section, "provider");
-        var adapterSection = requireSection("ai.adapters." + provider);
-        boolean thinking = section.getBoolean("thinking.enabled", false);
-        String type = section.getString("thinking.strength.type", "effort");
-        String value = section.getString("thinking.strength.value", "medium");
-        int budget = "budget".equalsIgnoreCase(type) ? readThinkingBudget(section) : 4096;
-        if (thinking && !(type.equalsIgnoreCase("effort") || type.equalsIgnoreCase("budget") || type.equalsIgnoreCase("level")))
-            throw new IllegalArgumentException("Unsupported thinking strength type at " + section.getCurrentPath());
-        return new PersonalMode(provider, createAdapter(provider), requireText(adapterSection, "api-key"),
-                requireText(adapterSection, "base-url"), requireText(section, "model"),
-                TokenBudget.outputTokens(section.getInt("output.max-tokens", thinking ? 32768 : 4096)),
-                thinking, type.toLowerCase(Locale.ROOT), thinking ? budget : 0, value,
-                section.getString("thinking.display", "none").toLowerCase(Locale.ROOT));
-    }
-
-    private String requireText(ConfigurationSection section, String path) {
-        String value = section.getString(path, "");
-        if (value == null || value.isBlank())
-            throw new IllegalArgumentException("Missing configuration value: " + section.getCurrentPath() + "." + path);
-        return value;
-    }
-
-    private void validateDisplayModes(Map<String, PersonalMode> modes) {
-        modes.values().forEach(this::validateDisplay);
-        var publicSection = requireSection("ai.public");
-        String provider = requireText(publicSection, "provider");
-        requireSection("ai.adapters." + provider);
-        String display = publicSection.getString("thinking.display", "none").toLowerCase(Locale.ROOT);
-        if (!Set.of("none", "summary", "reasoning").contains(display)) throw new IllegalArgumentException("Invalid thinking.display: " + display);
-        if ("summary".equals(display) && "deepseek".equalsIgnoreCase(provider)) throw new IllegalArgumentException("DeepSeek does not provide reasoning summaries; use display: reasoning or none");
-        if ("reasoning".equals(display) && "gemini".equalsIgnoreCase(provider)) throw new IllegalArgumentException("Gemini provides thought summaries, not raw reasoning; use display: summary or none");
-        validateStrength(provider, publicSection.getString("thinking.strength.type", "effort"), publicSection.getBoolean("thinking.enabled", false));
-    }
-
-    static int readThinkingBudget(org.bukkit.configuration.ConfigurationSection section) {
-        Object value = section.get("thinking.strength.value");
-        if (value == null) return 4096;
-        if (value instanceof Integer number && number > 0) return number;
-        if (value instanceof String text && text.matches("[0-9]+")) {
-            try {
-                int number = Integer.parseInt(text);
-                if (number > 0) return number;
-            } catch (NumberFormatException ignored) { }
-        }
-        throw new IllegalArgumentException("Expected a positive integer for thinking.strength.value at " + section.getCurrentPath());
-    }
-
-    private void validateStrength(String provider, String type, boolean thinking) {
-        if (!thinking) return;
-        boolean valid = switch (provider.toLowerCase(Locale.ROOT)) {
-            case "openai" -> "effort".equalsIgnoreCase(type);
-            case "deepseek" -> "effort".equalsIgnoreCase(type);
-            case "gemini" -> Set.of("budget", "level").contains(type.toLowerCase(Locale.ROOT));
-            case "anthropic" -> Set.of("budget", "effort").contains(type.toLowerCase(Locale.ROOT));
-            default -> false;
-        };
-        if (!valid) throw new IllegalArgumentException("Thinking strength type '" + type + "' is not supported by " + provider);
-    }
-
-    private void validateDisplay(PersonalMode mode) {
-        if (!Set.of("none", "summary", "reasoning").contains(mode.display())) throw new IllegalArgumentException("Invalid thinking.display: " + mode.display());
-        if ("summary".equals(mode.display()) && "deepseek".equalsIgnoreCase(mode.provider())) throw new IllegalArgumentException("DeepSeek does not provide reasoning summaries");
-        if ("reasoning".equals(mode.display()) && "anthropic".equalsIgnoreCase(mode.provider())) throw new IllegalArgumentException("Anthropic does not expose raw reasoning");
-        if ("reasoning".equals(mode.display()) && "gemini".equalsIgnoreCase(mode.provider())) throw new IllegalArgumentException("Gemini provides thought summaries, not raw reasoning");
-        validateStrength(mode.provider(), mode.strengthType(), mode.thinking());
-    }
-
 
     static void validateBaseUrl(String base) {
         java.net.URI uri;
@@ -336,47 +275,18 @@ public class McAI extends JavaPlugin {
         throw new IllegalArgumentException("AI base URL requires HTTPS except for localhost and loopback addresses");
     }
 
-    static void validateRequest(ApiAdapter adapter, String key, String base, String model, int max, boolean thinking, int budget, String effort, String display) {
-        validateBaseUrl(base);
-        if (key.isBlank() || model.isBlank() || max <= 0) throw new IllegalArgumentException("Invalid AI request configuration");
-        try { adapter.buildRequest(base,key,model,List.of(),new ApiRequestOptions(.7,1,max,120,0,false,thinking,budget,effort,null,!"none".equals(display),display)); }
-        catch (RuntimeException e) { throw e; }
-        catch (Exception e) { throw new IllegalArgumentException("Invalid AI request configuration",e); }
-    }
-
     ApiAdapter createAdapter(String providerName) {
         var section = getConfig().getConfigurationSection("ai.adapters." + providerName);
         String apiType = section != null ? section.getString("api-type", "") : "";
-        String lower = providerName.toLowerCase();
-        if ("openai".equals(lower)) {
-            if ("responses".equalsIgnoreCase(apiType)) {
-                boolean enabled = section != null && section.getBoolean("responses.reasoning-summary.enabled", true);
-                String level = section == null ? "auto" : section.getString("responses.reasoning-summary.level", "auto");
-                Set<String> models = section == null ? Set.of() : new HashSet<>(section.getStringList("responses.reasoning-summary.supported-models"));
-                return new OpenAIResponsesAdapter(apiTimeoutSeconds, enabled, models, level);
-            } else if ("chat".equalsIgnoreCase(apiType)) {
-                return new OpenAIAdapter(apiTimeoutSeconds);
-            }
-            throw new IllegalArgumentException("OpenAI adapter api-type must be responses or chat");
-        } else if ("anthropic".equals(lower)) {
-            if (!"messages".equalsIgnoreCase(apiType)) throw new IllegalArgumentException("Anthropic adapter api-type must be messages");
-            String apiVersion = section != null ? section.getString("api-version", "2023-06-01") : "2023-06-01";
-            return new AnthropicAdapter(apiTimeoutSeconds, apiVersion);
-        } else if ("gemini".equals(lower)) {
-            if (!"generate-content".equalsIgnoreCase(apiType)) throw new IllegalArgumentException("Gemini adapter api-type must be generate-content");
-            return new GeminiAdapter(apiTimeoutSeconds);
-        } else if ("deepseek".equals(lower)) {
-            if (!"chat".equalsIgnoreCase(apiType)) throw new IllegalArgumentException("DeepSeek adapter api-type must be chat");
-            return new DeepSeekAdapter(apiTimeoutSeconds);
-        }
-        throw new IllegalArgumentException("Unsupported AI adapter: " + providerName);
-    }
-
-    public void recreateHttpClient() {
-        httpClient = java.net.http.HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(apiTimeoutSeconds))
-                .build();
-        if (geminiCachedContentManager != null) geminiCachedContentManager.setClient(httpClient);
+        int timeout=getConfig().getInt("ai.request.timeout-seconds",120);
+        String provider=RuntimeConfiguration.provider(providerName,section==null?null:section.getString("provider"));
+        return switch(apiType.toLowerCase(Locale.ROOT)) {
+            case "chat" -> "deepseek".equals(provider)?new DeepSeekAdapter(timeout):new OpenAIAdapter(timeout);
+            case "responses" -> new OpenAIResponsesAdapter(timeout);
+            case "messages" -> new AnthropicAdapter(timeout,section.getString("api-version","2023-06-01"));
+            case "generate-content" -> new GeminiAdapter(timeout);
+            default -> throw new IllegalArgumentException("config.yml:ai.adapters."+providerName+".api-type: unsupported protocol");
+        };
     }
 
     public boolean isBedrockPlayer(Player player) {
@@ -406,7 +316,8 @@ public class McAI extends JavaPlugin {
     }
 
     void openNextRoundPrompt(Player player) {
-        if (isBedrockPlayer(player)) BedrockForms.openNextRoundForm(this, player);
-        else new RoundLimitMenu(this, player).open();
+        GroupMenus.show(this,player,"round-limit","lang:round-limit-title",List.of(
+            new GroupMenus.Entry("new","lang:round-limit-next",List.of(),()->new SessionMenus(this,player,ConversationOwner.player(player.getUniqueId())).create()),
+            new GroupMenus.Entry("cancel","lang:round-limit-cancel",List.of(),player::closeInventory)),0,player::closeInventory);
     }
 }

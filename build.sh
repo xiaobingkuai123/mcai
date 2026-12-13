@@ -16,7 +16,7 @@ set_text() {
         navigation='↑ / ↓ 选择 · Enter 确认 · Q 退出'
         back_hint=' · B 返回'
         language_label='注释语言'
-        missing_config='找不到所选的 config.yml。'
+        missing_config='找不到所选的五份业务配置文件（config.yml、groups.yml、permissions.yml、gui/java.yml、gui/bedrock.yml）。'
         missing_maven='找不到 Maven（mvn），请确认它已加入 PATH。'
         building='正在编译 McAI'
         build_success='编译成功。插件 JAR：'
@@ -33,7 +33,7 @@ set_text() {
         navigation='↑ / ↓ Select · Enter Confirm · Q Quit'
         back_hint=' · B Back'
         language_label='Comment language'
-        missing_config='Selected config.yml was not found.'
+        missing_config='One or more selected business configuration files were not found (config.yml, groups.yml, permissions.yml, gui/java.yml, gui/bedrock.yml).'
         missing_maven='Maven (mvn) was not found on PATH.'
         building='Building McAI'
         build_success='Build succeeded. Plugin JAR: '
@@ -134,8 +134,15 @@ esac
 build_log=
 artifact=
 run_build() {
-    if [[ ! -f "$config_dir/config.yml" ]]; then
+    local -a required_configs=(config.yml groups.yml permissions.yml gui/java.yml gui/bedrock.yml)
+    local -a missing_configs=()
+    local config_file
+    for config_file in "${required_configs[@]}"; do
+        [[ -f "$config_dir/$config_file" ]] || missing_configs+=("$config_file")
+    done
+    if (( ${#missing_configs[@]} > 0 )); then
         printf '%s\n' "$missing_config" >&2
+        printf 'Missing: %s\n' "${missing_configs[*]}" >&2
         return 1
     fi
     if ! command -v mvn >/dev/null 2>&1; then

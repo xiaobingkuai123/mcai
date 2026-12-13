@@ -20,8 +20,7 @@ public class PlayerQuitListener implements Listener {
                 synchronized (plugin.playerHistoryLock(id)) {
                     if (plugin.playerHistoryGeneration(id) != generation || plugin.activePlayerRequests.containsKey(id)) return;
                     plugin.activeSessionIds.put(id, session.ref().id());
-                    plugin.conversationMemories.put(id, ConversationHistory.fromMessages(plugin.historyMode,
-                            plugin.economyManager.getConversationRoundLimit(player), session.messages()));
+                    plugin.conversationMemories.put(id, PrivateConversationPolicy.resolve(plugin.runtime,plugin.runtime.plan(player::hasPermission)).restore(session.messages()));
                 }
             });
         });
@@ -48,6 +47,7 @@ public class PlayerQuitListener implements Listener {
         plugin.waitingInputType.remove(playerId);
         plugin.sessionRenameInputs.remove(playerId);
         plugin.selectedChatMode.remove(playerId);
-        plugin.isProMode.remove(playerId);
+        plugin.inputVersions.remove(playerId);
+
     }
 }

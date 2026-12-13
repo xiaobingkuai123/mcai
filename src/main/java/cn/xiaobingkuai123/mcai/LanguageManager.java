@@ -63,7 +63,7 @@ public class LanguageManager {
                         config.setDefaults(configs.getOrDefault(fileId(filename), new YamlConfiguration()));
                         configs.put(fileId(filename), config);
                     } catch (IOException | InvalidConfigurationException error) {
-                        plugin.getLogger().warning("Unable to load language file " + filename + ": " + error.getMessage());
+                        throw new IllegalArgumentException("lang/"+filename+": invalid language configuration",error);
                     }
                 }
             } catch (IOException error) {
@@ -73,10 +73,10 @@ public class LanguageManager {
         String mode = normalize(plugin.getConfig().getString("language", AUTO).strip());
         String defaultLanguage = normalize(plugin.getConfig().getString("default-language", "").strip());
         if (!configs.containsKey(defaultLanguage)) {
-            plugin.getLogger().warning("The default-language setting must name an available language file.");
+            throw new IllegalArgumentException("config.yml:default-language: must name an available language file");
         }
         if (!AUTO.equals(mode) && !configs.containsKey(mode)) {
-            plugin.getLogger().warning("Configured player language file was not found. Using default-language.");
+            throw new IllegalArgumentException("config.yml:language: must name an available language file or auto");
         }
         languages = new Languages(mode, defaultLanguage, Map.copyOf(configs));
     }
@@ -104,6 +104,9 @@ public class LanguageManager {
 
     static FileConfiguration parseLanguage(String yaml) throws InvalidConfigurationException {
         YamlConfiguration config = new YamlConfiguration();
+        var options=new org.yaml.snakeyaml.LoaderOptions();options.setAllowDuplicateKeys(false);
+        try {new org.yaml.snakeyaml.Yaml(new org.yaml.snakeyaml.constructor.SafeConstructor(options)).load(yaml);}
+        catch(RuntimeException invalid){throw new InvalidConfigurationException("Duplicate keys or invalid language YAML");}
         config.loadFromString(yaml);
         if (config.getKeys(false).isEmpty()) {
             throw new InvalidConfigurationException("Language file must contain message entries");

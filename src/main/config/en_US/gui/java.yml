@@ -1,0 +1,208 @@
+# --------------------------------
+# McAI Java Menu Configuration
+#
+# Chest menu layout and presentation for Java Edition players.
+#
+# GitHub: https://github.com/xiaobingkuai123/mcai
+# --------------------------------
+# Default menu presentation and click sounds. Local values override defaults; maps merge recursively and lists replace.
+defaults:
+  # Decoration fills unused border slots only; content and navigation retain priority.
+  decoration:
+    enabled: true
+    material: GRAY_STAINED_GLASS_PANE
+    name: 'text: '
+  empty-text: lang:gui-session-empty
+  # Minimum chest rows, 2..6 and no greater than max-rows.
+  min-rows: 3
+  # Maximum chest rows, 3..6; borders/navigation reserve two rows and each content row holds at most 7 entries.
+  max-rows: 6
+  # Default Bukkit Material. Buttons may also override name, lore, amount, custom-model-data and glow.
+  # lore is a text list; multiline {description} expands into separate lore lines.
+  material: PAPER
+  # Click sound supports enabled, sound, volume and pitch; enabled: false disables it. Global sound switches and multipliers in config.yml still apply.
+  click-sound:
+    enabled: true
+    sound: UI_BUTTON_CLICK
+    volume: 0.4
+    pitch: 1.2
+# Menu presentation only; prices come from groups.yml and access comes from permissions.yml.
+# Text supports lang:message-key and text:literal. Runtime placeholders work only where the corresponding menu supplies them.
+# Common placeholders: {name}, {description}, {cost}, {thinking}, {display}, {model}, {points}, {session}, {page}, {pages}.
+# Overrides proceed through defaults, menu category, category button, navigation, group, group option, exact menu and exact button.
+# Optional groups.<group-id>.options.<option-id> changes only that option presentation.
+# Use menus.options-<group-id> to override the option menu for a specific group.
+menus:
+  # Main menu buttons; keys in buttons refer to existing actions. Adding presentation entries does not register new commands.
+  main:
+    # Menu title, supporting lang: and text: prefixes.
+    title: lang:gui-main-title
+    page-size: 28
+    buttons:
+      chat:
+        text: text:AI chat
+        name: text:AI chat
+        material: PAPER
+      sessions:
+        material: BOOK
+      new-session:
+        material: WRITABLE_BOOK
+      buy:
+        material: GOLD_INGOT
+      server:
+        material: COMPASS
+    # Show accessible AI groups directly in the main menu.
+    button-order: [chat, sessions, new-session, buy, server]
+    direct-groups: false
+  # AI group list presentation.
+  groups:
+    material: BOOK
+    title: text:AI groups {page}/{pages}
+    # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
+    page-size: 28
+    lore:
+    - '{description}'
+  # Group option list presentation.
+  options:
+    material: ENCHANTED_BOOK
+    # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
+    page-size: 28
+    lore:
+    - '{description}'
+    - 'Cost: {cost}'
+    - 'Thinking: {thinking}'
+    - 'Session: {session}'
+  # Session list presentation.
+  sessions-list:
+    # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
+    page-size: 28
+    buttons: {}
+  # Session details presentation.
+  sessions-detail:
+    # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
+    page-size: 28
+    buttons: {}
+  # Session messages presentation.
+  sessions-messages:
+    # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
+    page-size: 28
+    buttons: {}
+  # Other sessions presentation.
+  sessions-other:
+    # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
+    page-size: 28
+    buttons: {}
+  # Public AI actions presentation.
+  public-decision:
+    # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
+    page-size: 28
+    buttons: {}
+  # Clear confirmation presentation.
+  clear-confirm:
+    # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
+    page-size: 28
+    buttons: {}
+  # Round limit prompt presentation.
+  round-limit:
+    # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
+    page-size: 28
+    buttons: {}
+  # Point purchase presentation.
+  purchase:
+    # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
+    page-size: 28
+    buttons: {}
+  # Purchase confirmation presentation.
+  purchase-confirm:
+    # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
+    page-size: 28
+    buttons: {}
+# Navigation presentation overrides for previous, next, back and close.
+  sessions-server:
+    page-size: 28
+    buttons: {}
+  sessions-delete-confirm:
+    page-size: 28
+    buttons: {}
+  sessions-clear-confirm:
+    page-size: 28
+    buttons: {}
+  sessions-message-part:
+    page-size: 28
+    buttons: {}
+  sessions-book-volumes:
+    page-size: 28
+    buttons: {}
+
+navigation:
+  previous:
+    material: ARROW
+    text: lang:gui-session-prev
+  next:
+    material: ARROW
+    text: lang:gui-session-next
+  back:
+    material: ARROW
+    text: lang:gui-session-back
+  close:
+    text: text:Close
+    material: BARRIER
+    image:
+      type: none
+      value: ''
+
+# Default action styles; menu and button overrides take precedence.
+buttons:
+  session-entry:
+    material: BOOK
+  information:
+    material: KNOWLEDGE_BOOK
+  user-message:
+    material: PAPER
+  assistant-message:
+    material: WRITABLE_BOOK
+  gui-session-continue:
+    material: LIME_WOOL
+  gui-session-view:
+    material: BOOK
+  gui-session-rename:
+    material: NAME_TAG
+  gui-session-delete:
+    material: BARRIER
+  gui-session-clear-all:
+    material: TNT
+  gui-new-session-btn:
+    material: WRITABLE_BOOK
+  gui-session-public-ai:
+    material: BEACON
+  gui-session-console:
+    material: COMMAND_BLOCK
+  clear-confirm-yes:
+    material: LIME_WOOL
+  clear-confirm-no:
+    material: RED_WOOL
+  confirm:
+    material: LIME_WOOL
+  cancel:
+    material: RED_WOOL
+  balance:
+    material: GOLD_INGOT
+  custom:
+    material: NAME_TAG
+  new:
+    material: WRITABLE_BOOK
+  quantity-1:
+    material: GOLD_NUGGET
+  quantity-5:
+    material: GOLD_NUGGET
+  quantity-10:
+    material: GOLD_NUGGET
+  quantity-20:
+    material: GOLD_NUGGET
+  quantity-100:
+    material: GOLD_NUGGET
+
+# Precedence: defaults, menu category, exact menu, global action, navigation/group/option, category button, exact button.
+# button-order is a unique list of stable action IDs; unlisted visible actions retain their relative order.
+# Empty state text uses empty-text. Java decoration fills unused border slots; it has no business action.
+# Fixed content slots are not supported; Java content rows and navigation are centered automatically.

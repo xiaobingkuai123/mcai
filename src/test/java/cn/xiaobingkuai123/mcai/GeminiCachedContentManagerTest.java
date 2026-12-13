@@ -36,6 +36,28 @@ class GeminiCachedContentManagerTest {
             assertTrue(inline.contains("prompt"));assertTrue(inline.contains("hello"));assertTrue(inline.contains("world"));assertFalse(inline.contains("cachedContent"));
         } finally {server.stop(0);}
     }
+    @Test void cacheResourcesAreIsolatedByConnectionAndHeaderCredentials() throws Exception {
+        AtomicInteger creates=new AtomicInteger();var seen=new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/",exchange->{
+            seen.add(exchange.getRequestHeaders().getFirst("X-Gateway-Key"));
+            byte[] response=("{\"name\":\"cachedContents/c"+creates.incrementAndGet()+"\"}").getBytes();
+            exchange.sendResponseHeaders(200,response.length);try(var out=exchange.getResponseBody()){out.write(response);}
+        });server.start();
+        String url="http://127.0.0.1:"+server.getAddress().getPort();
+        try(var client=HttpClient.newHttpClient();var manager=new GeminiCachedContentManager(client,5)) {
+            var prefix=List.of(new ApiAdapter.Message("user","same context"));
+            var first=new RuntimeConfiguration.Connection("gateway-a","gemini","generate-content","",url,"",Map.of("X-Gateway-Key","one"),"none");
+            var second=new RuntimeConfiguration.Connection("gateway-b","gemini","generate-content","",url,"",Map.of("X-Gateway-Key","one"),"none");
+            var changed=new RuntimeConfiguration.Connection("gateway-a","gemini","generate-content","",url,"",Map.of("X-Gateway-Key","two"),"none");
+            String resource=manager.getOrCreate(url,"","model",prefix,first);
+            assertEquals(resource,manager.getOrCreate(url,"","model",prefix,first));
+            assertNotEquals(resource,manager.getOrCreate(url,"","model",prefix,second));
+            assertNotEquals(resource,manager.getOrCreate(url,"","model",prefix,changed));
+            assertEquals(3,creates.get());assertEquals(List.of("one","one","two"),seen);
+        } finally{server.stop(0);}
+    }
+
     @Test void closePreventsFurtherCreation() {
         var manager=new GeminiCachedContentManager(null,1);manager.close();assertNull(manager.getOrCreate("http://localhost","key","m",List.of(new ApiAdapter.Message("system","s"))));assertEquals(0,manager.size());
     }

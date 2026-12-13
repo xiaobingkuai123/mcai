@@ -1,108 +1,130 @@
-# McAI
+# McAI 1.0.4
 
-[![Latest release](https://img.shields.io/github/v/release/xiaobingkuai123/mcai)](https://github.com/xiaobingkuai123/mcai/releases/latest)
+Private and public AI conversations for Minecraft Paper and Folia, with persistent SQLite sessions, Java inventory menus, and Floodgate Bedrock forms. Supports Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini GenerateContent protocols.
 
-**Latest version: [1.0.3](https://github.com/xiaobingkuai123/mcai/releases/tag/v1.0.3)**
+[Download 1.0.4](https://github.com/xiaobingkuai123/mcai/releases/tag/v1.0.4) · [Changes since 1.0.3](https://github.com/xiaobingkuai123/mcai/compare/v1.0.3...v1.0.4) · [Implementation and acceptance notes](REFACTOR-STATUS.md)
 
-McAI provides private and shared public AI conversations for Minecraft Paper and Folia servers, with commands, Java Edition menus, and Floodgate Bedrock Edition forms.
+## What's new since the 1.0.3 release
 
-## What's new in 1.0.3
+| Area | 1.0.3 release | 1.0.4 |
+| --- | --- | --- |
+| Configuration | Most settings in `config.yml` | Five dedicated files for connections/runtime, AI groups, player plans, Java menus, and Bedrock forms |
+| Private AI selection | Fixed normal/advanced modes and thinking commands | Configurable groups/options with independent models, native parameters, display, and point costs; `/ai chat <group> <option> <message>` |
+| Model parameters | Built-in model capability rules and normalized thinking strengths | Native JSON parameters, typed thinking-control validation, arbitrary model IDs, and optional custom gateway controls |
+| Player benefits | Permission groups matched in file order | Unique priorities, single-parent inheritance, explicit group/option access, and plan-specific purchases, quotas, context, and session operations |
+| Menus | Fixed mode/session menus | Configurable Java and Bedrock appearance, stable action IDs, navigation, pagination, and protection against stale/duplicate actions |
+| Reload | Shared mutable settings | Validated configuration candidates; failed reloads preserve the accepted configuration and in-flight requests retain their accepted settings |
+| Storage | SQLite sessions and provider metadata | Transactional per-round request audits and endpoint-scoped opaque replay, while retaining existing stored messages |
+| Titles and streaming | Separate title behavior and earlier stream settings | Native DeepSeek titles, independent title parameters and protocol budgets, private newline/threshold thinking buffering, and public preview controls |
 
-- Added SQLite-backed conversations, with separate histories for each player, the console, and public AI. Saved messages and model context have separate limits.
-- Added session creation, switching, renaming, message browsing, and deletion in Java menus and Bedrock forms, with `/ai session` commands for private sessions. Administrators can manage public and console sessions from the menu.
-- Added automatic titles using the current model or DeepSeek, configurable visibility for provider/model and title status, and a configurable time zone for session timestamps.
-- Store provider responses separately from data used for context replay, preserving supported metadata and filtering display-only fields.
-- Added per-player locale detection and an administrator-configured fallback language for players, console messages, and logs. Improved point accounting and request cleanup.
-- Added build options for Chinese or English configuration comments and for server-loaded or bundled dependencies. Interactive builds default to English.
+The comparison is against the **published `v1.0.3` tag**, including the follow-up changes previously available only on `main`. Configuration requires manual transfer when upgrading; see below.
 
-[Compare v1.0.2 with v1.0.3](https://github.com/xiaobingkuai123/mcai/compare/v1.0.2...v1.0.3).
+## Requirements and downloads
 
-### Updates on `main` after the 1.0.3 tag
+- Java 21 or later and Paper/Folia 1.21 API compatibility.
+- An API service implementing your selected protocol and valid credentials when required. Local unauthenticated services may use a blank API key.
+- Optional: Vault plus an economy plugin for point purchases, Floodgate for Bedrock forms, and PlaceholderAPI for player context.
 
-Build from `main` for DeepSeek native titles, the private AI switch, and the updated streaming settings described below. The release downloads are builds from the `v1.0.3` tag.
+The release provides:
 
-## Requirements
+| File | Purpose |
+| --- | --- |
+| `mcai-1.0.4-paper-zh_CN.jar` | Plugin with Chinese configuration comments/default templates; Paper/Folia loads Gson and SQLite JDBC |
+| `mcai-1.0.4-paper-en_US.jar` | Plugin with English configuration comments/default templates; Paper/Folia loads Gson and SQLite JDBC |
+| `mcai-1.0.4-sources.jar` | Java source archive |
+| `mcai-1.0.4-javadoc.jar` | Generated Java API documentation |
 
-- Java 21 or later.
-- Paper or Folia 1.21.
-- An API key for each provider selected by your configuration.
-- Optional: Vault plus an economy plugin for point purchases; Floodgate for Bedrock forms; PlaceholderAPI for public player context.
+Install **one** plugin JAR. Both plugin variants contain Chinese and English player messages. Configuration template language is selected at build time; player language uses `language: auto` and `default-language` at runtime. Paper/Folia needs network access to download dependencies missing from its local cache.
+
+**需要自包含依赖版本时，请下载源码并运行编译脚本，选择 `bundled`，自行编译将 Gson 和 SQLite JDBC 打包进 JAR 的版本。** For a self-contained dependency build, download the source and run the build scripts with `bundled`; see [Build and validation](#build-and-validation).
 
 ## Installation and upgrade
 
-1. Choose one plugin JAR from the [1.0.3 release](https://github.com/xiaobingkuai123/mcai/releases/tag/v1.0.3). `mcai-1.0.3-paper-en_US.jar` has English configuration comments and `mcai-1.0.3-paper-zh_CN.jar` has Chinese configuration comments. Both contain both message translations and use the server's library loader for Gson and SQLite JDBC.
-2. Stop the server and back up `plugins/McAI/`, including configuration, conversation histories, and point data.
-3. Replace the old plugin JAR and keep only one McAI plugin JAR in `plugins/`. Paper or Folia needs access to its configured Maven repository to download dependencies that are missing locally.
-4. Use the matching configuration template and copy over your credentials, model IDs, prompts, and preferences. For new installations, start the server to generate the configuration first. [English template](src/main/config/en_US/config.yml) · [Chinese template](src/main/resources/config.yml)
-5. Restart the server. Later configuration changes can use `/ai reload`.
+1. Stop the server and back up the entire `plugins/McAI/` directory, especially `sessions.db` and `dayuse.yml`.
+2. Replace the plugin JAR, leaving only one McAI plugin JAR in `plugins/`.
+3. For a new installation, start with an empty McAI data directory; the plugin generates all five configuration files together.
+4. For an existing installation, manually prepare all five current configuration files using either the [Chinese templates](src/main/resources) or the [English templates](src/main/config/en_US). Transfer credentials, endpoints, models, prompts, costs, permissions, and appearance settings from your backup. Preserve the database and point data.
+5. Restart and review startup validation errors before use. Later supported changes can use `/ai reload`; database filename and busy timeout require a restart.
 
-When upgrading from 1.0.2, move each permission group's `max-history` value to `max-context-rounds` and review the new `max-sessions` setting. Move the public history round limit to `ai.public.context.max-rounds` and the console context limit to `ai.personal.console.max-context-rounds`. Review `ai.sessions` for database, title, and display options. Keep a backup of legacy YAML history, which is not automatically imported into the SQLite database.
+**Upgrading from 1.0.3:** move fixed private modes and `points.*-cost` into `groups.yml` options and their `cost-points`. Move `permissions.groups`, daily allowances, purchase rules, private context limits, and session permissions into `permissions.yml` plans. Global transport settings now live under `ai.request`, and menu settings live exclusively in `gui/java.yml` and `gui/bedrock.yml`. Replace old normalized thinking settings with explicit native protocol parameters. Update player commands to `/ai chat <group> <option> <message>`.
 
-When upgrading from 1.0.1 or earlier, also transfer settings from the old `api.*`, `chat.*`, and `public-ai.*` sections into `ai.adapters.*`, `ai.personal.*`, and `ai.public.*`.
+There is no automatic conversion or migration of old files/keys. Existing administrator files are never overwritten. A nonempty installation missing any of the five required files is rejected with the missing filenames. SQLite messages are retained and the audit table is created incrementally; historical rounds are not assigned fabricated audit data. Legacy YAML histories from versions before SQLite are not imported automatically.
 
 ## Configuration
 
-See [config.yml](src/main/resources/config.yml) for annotated settings. Edit `plugins/McAI/config.yml` on your server.
-
-| Path | Purpose |
+| File | Purpose |
 | --- | --- |
-| `language`, `default-language` | Use `auto` to match the client locale, or choose a fixed language identifier. `default-language` supplies player fallbacks and the console and log language. |
-| `ai.adapters.<provider>` | Credentials, Base URL, API type, and provider-specific options. |
-| `ai.adapters.request` | Timeout, retries, global streaming switch, and sampling where supported. |
-| `ai.adapters.request.log-cache-usage` | Cache-log switch, enabled by default. Does not disable caching or Token Usage logs. |
-| `ai.personal.enabled` | Enable private AI requests for players and the console. Public AI has its own switch. |
-| `ai.personal.modes` | Independent settings for `normal`, `normal-thinking`, `advanced`, and `advanced-thinking`. |
-| `ai.personal.prompt.system` | Private system prompt. |
-| `ai.sessions` | SQLite database, automatic titles, display options, and conversation defaults. |
-| `ai.personal.console` | Console context limit and request/response logging. |
-| `ai.personal.streaming` | Private previews, thinking display, and non-streaming answer delay. |
-| `ai.public` | Public trigger, provider/model, cost, prompt, context length and thinking. |
-| `points`, `rate-limit`, `daily-limit` | Private-mode charges, point purchases, request frequency, and daily quotas. |
-| `permissions.groups` | Per-group daily points, question length, private context length, and session limits. |
-| `sounds` | Interaction sounds. |
+| [config.yml](src/main/resources/config.yml) | Connections, authentication, transport, public AI, database, titles, language, and global runtime |
+| [groups.yml](src/main/resources/groups.yml) | AI groups/options, actual model IDs, native parameters, thinking display, and per-request costs |
+| [permissions.yml](src/main/resources/permissions.yml) | Player plans, daily points, purchases, access, request limits, and session operations |
+| [gui/java.yml](src/main/resources/gui/java.yml) | Java inventory menus, styles, actions, decoration, and pagination |
+| [gui/bedrock.yml](src/main/resources/gui/bedrock.yml) | Bedrock forms, text, images, actions, and pagination |
 
-### Providers and endpoints
+Connection IDs may be arbitrary lowercase IDs. `api-type` selects `chat`, `responses`, `messages`, or `generate-content`. Known provider names/prefixes supply provider identity; an optional `provider` overrides it. A generic gateway does not need a recognized provider name. Optional authentication modes are `default`, `none`, `bearer`, `x-api-key`, and `x-goog-api-key`; custom headers override matching automatic headers.
 
-| Provider | API type | Example Base URL | Request path |
-| --- | --- | --- | --- |
-| `openai` | `responses` | `https://api.openai.com` | `/v1/responses` |
-| `openai` | `chat` | `https://api.openai.com` | `/v1/chat/completions` |
-| `deepseek` | `chat` | `https://api.deepseek.com` | `/chat/completions` |
-| `anthropic` | `messages` | `https://api.anthropic.com` | `/v1/messages` |
-| `gemini` | `generate-content` | `https://generativelanguage.googleapis.com` | `/v1beta/models/<model>:generateContent` |
+| Protocol | Example base URL | Request path |
+| --- | --- | --- |
+| OpenAI Responses | `https://api.openai.com` | `/v1/responses` |
+| OpenAI Chat | `https://api.openai.com` | `/v1/chat/completions` |
+| DeepSeek Chat | `https://api.deepseek.com` | `/chat/completions` |
+| Anthropic Messages | `https://api.anthropic.com` | `/v1/messages` |
+| Gemini GenerateContent | `https://generativelanguage.googleapis.com` | `/v1beta/models/<model>:generateContent` |
 
-Do not include the complete chat request path in a Base URL. An explicit DeepSeek `/v1` or proxy prefix is preserved. A gateway must implement the selected protocol; changing the URL does not convert protocols. Gemini uses the Developer API and does not implement continuationToken auto-continuation from other Google products.
+Do not put the complete request path in a base URL. A gateway must implement the chosen protocol. Optional Gemini explicit caching is disabled by default and may incur provider charges when enabled.
 
-### Thinking and display
+### AI options and thinking
 
-Each private mode and public AI has its own `thinking.enabled`, `thinking.strength`, `thinking.display`, and `output.max-tokens`.
+Each enabled option defines `adapter`, `model`, nonnegative integer `cost-points`, `thinking-state`, `thinking-display`, and native `parameters`. Objects merge recursively; arrays and scalars replace. Request structure and replay fields managed by the plugin cannot be overridden.
 
-- `effort` is used by OpenAI, DeepSeek, and supported Anthropic models, usually with `low`, `medium`, or `high`.
-- `budget` supplies a token budget for traditional Anthropic and Gemini 2.5 models; `level` is used for Gemini 3 models.
-- `none` hides thinking; `summary` displays official summaries; `reasoning` displays thinking text exposed by the protocol.
-- DeepSeek accepts `reasoning` or `none`. Gemini and Anthropic accept `summary` or `none`. Anthropic raw chain-of-thought is unavailable, so `reasoning` is rejected.
-- OpenAI summaries require Responses API, the summary feature switch, and an exact model match in `supported-models`.
-- Traditional Anthropic models use budgets; supported 4.6 and newer models use adaptive thinking. Sonnet 5.5 low thinking uses `between_tools`. Models that cannot disable thinking use a supported low-thinking configuration. Unknown capabilities produce a configuration error.
-- Display choices preserve opaque Anthropic signatures and Gemini Thought Signatures for history replay; signatures are never display text.
+`thinking-state` is `enabled`, `disabled`, or `provider-default`. Disabled thinking requires an explicit native disabled value; a low effort does not imply disabled thinking. `provider-default` omits explicit thinking controls. Display is independently `none`, `summary`, or `reasoning` and only shows content actually supplied by the provider. The plugin validates known native fields and JSON types, without a model whitelist, effort alias conversion, or automatic substitution for unsupported disabled thinking.
 
-Token limits are not character limits. Thinking may consume the output budget. Truncated answers are not saved as completed rounds.
+Set an explicit output budget appropriate to the protocol: Chat `max_tokens` or model-supported `max_completion_tokens`, Responses `max_output_tokens`, Messages `max_tokens`, or GenerateContent `generationConfig.maxOutputTokens`. Native parameters and model capabilities must match the provider documentation. Unknown model IDs and unrelated extension parameters pass through.
 
-### Streaming, completion, and usage
+A gateway with an unknown thinking switch may declare `thinking-control: {parameter: gateway.reasoning, enabled-value: true, disabled-value: false}` beside `parameters`. The actual parameter must match the declared state and JSON type. This validation declaration is never sent to the API and cannot redefine known native controls.
 
-Private streams use BossBar previews and optional thinking text; final answers are sent after protocol completion is checked. Public stream deltas are used only for BossBar previews, followed by a broadcast of the final answer. Public `audience: asker` restricts who sees the preview. The final answer is broadcast.
+Default ordinary-player options are DeepSeek `off` (1 point), DeepSeek `low` (2 points), and OpenAI `fast` (2 points). Higher-cost options require plan access. The supplied enabled examples use `deepseek-flash` and `gpt-6.1-terra`; configure keys and confirm account/model availability. Gemini, Anthropic, and local examples remain disabled until configured. Public AI defaults to DeepSeek with explicit disabled thinking and 4096 output tokens. No AI request is made merely by loading the plugin.
 
-- `ai.personal.streaming.reasoning-buffer-code-points` defaults to `auto`, which flushes thinking text on model newlines. A positive integer also flushes when the buffer reaches that many Unicode code points. The remaining text is sent at stream completion.
-- `ai.public.streaming.buffer-code-points` sets the threshold for early BossBar refreshes as a positive integer (default `96`). `ai.public.streaming.flush-interval-ticks` sets the scheduled refresh interval (default `4`, minimum `1`).
+### Plans, points, and context
 
-Chat Completions `[DONE]` indicates transport termination. Model finish reasons, terminal events, and Usage are handled separately. Tool-call loops are not implemented; tool-call results cannot become ordinary completed text rounds. Failed and incomplete requests follow the existing failure/refund path. Valid refusals do not trigger empty-answer refunds.
+The highest unique-priority plan matching a player's permission wins, with `default-plan` as fallback. Plans support one parent: maps merge and lists replace. Explicit group allowlists avoid opening newly added costly groups. `*` includes future entries; `!id` excludes; option access cannot open an unauthorized group. Command permissions such as `mcai.use` and `mcai.admin` remain separate from plan benefits. `/ai plan <online-player>` displays the effective plan for administrators.
 
-Token Usage logs distinguish missing values from reported zeros and include input, output, total, cache, reasoning, and completeness fields. Anthropic total input includes ordinary input, cache creation, and cache reads.
+Daily balance is the current plan's free allowance plus today's purchased points minus today's used points. The server JVM local date resets both purchases and usage; purchased points do not carry into the next day. Default players receive 10 daily free points and may buy up to 20 daily at 100 server currency per point. Purchases need Vault and an economy provider. Existing request lifecycle and idempotent refund handling remain in place.
+
+Private context and session operations come from the effective plan. `sliding` replays the latest configured rounds; `accumulate` refuses new rounds at the limit. With `context-rounds: 0`, sliding sends no historical rounds and accumulate refuses new rounds. These limits do not delete stored messages. Public AI and console have independent context settings.
+
+### Sessions, titles, streaming, and reload
+
+SQLite stores independent private, console, and public conversations. Back up the database with the server stopped. Provider source metadata remains separate from visible text. Opaque replay is scoped to the exact model and a connection/endpoint/protocol/API-version identity; changing an endpoint invalidates old opaque replay while retaining ordinary messages.
+
+Title modes are `none` (default), `same-model`, and `connection`. DeepSeek native titles reuse the conversation response where supported. Separate title calls may cost extra and use a 15-second timeout with local fallback. Independent `parameters` and per-protocol `protocol-parameters` configure title requests; `max-output-tokens` controls their actual protocol budget.
+
+Private streams use BossBar previews and optional buffered thinking text. Public deltas update previews and the completed answer is broadcast; `audience: asker` only restricts previews. Completion checks, incomplete-response handling, usage logs, stop/cancel/timeout, and refunds remain active.
+
+Reload validates a complete candidate before publishing it. Invalid candidates retain the previous configuration. Accepted requests keep their transport, model, parameters, quota/context policy, and output resources. Stale menus/inputs ask the player to refresh. Old resource generations are retained until shutdown, so repeated reloads retain resources until the plugin stops.
+
+Java layouts center content rows and support up to six rows; decoration fills unused border slots. Styles cascade from defaults through category/menu/action/navigation/group/option/button overrides. `button-order` uses stable action IDs. Bedrock uses native single-column forms. Fixed content slots are unsupported.
+
+### Request audits
+
+Each stored round writes a `round_audits` row in the same transaction as its messages. Audits record group/option, connection, protocol, model, configuration version, listed/charged points, and allowlisted thinking/output parameters. Credentials, authentication, arbitrary headers, and unknown extension parameters are excluded.
+
+Administrators can inspect the database with a read-only SQLite connection:
+
+```sql
+SELECT c.owner_type,c.owner_key,c.history_no,a.first_sequence,a.last_sequence,
+       a.group_id,a.option_id,a.connection_id,a.protocol,a.model,a.config_version,
+       a.listed_points,a.charged_points,a.parameters_json
+FROM round_audits a JOIN conversations c ON c.id=a.conversation_id
+ORDER BY a.id DESC LIMIT 100;
+```
 
 ## Commands and permissions
 
+Use `/ai` for the main menu and `/ai help` for current command help. For example, `/ai chat deepseek low explain redstone` selects a configured group/option. Omitting the message enters interactive input after selection. Enter `c` or `cancel` to cancel input.
+
 ```text
-/ai
-/ai help
+/ai chat <group> <option> [message]
+/ai stop
 /ai session
 /ai session list [page]
 /ai session new
@@ -111,60 +133,57 @@ Token Usage logs distinguish missing values from reported zeros and include inpu
 /ai session delete <ID>
 /ai session view <ID>
 /ai session clear
-/ai chat <question>
-/ai chat think <question>
-/ai pro chat <question>
-/ai pro chat think <question>
 /ai buy [amount]
 /ai clear
-/ai public chat <question>
+/ai public chat <message>
 /ai public clear
 /ai public setname <name>
+/ai plan <online-player>
 /ai give <player> <amount>
 /ai take <player> <amount>
 /ai reload
 ```
 
-Players open the menu with `/ai`. Enter `c` or `cancel` to cancel interactive input. The console supports conversations, history clearing, public chat, and administration, but cannot purchase points.
-
 | Permission | Default | Purpose |
 | --- | --- | --- |
-| `mcai.use` | Everyone | Plugin and private AI access. |
-| `mcai.public.use` | Everyone | Public AI access, also requiring `mcai.use`. |
-| `mcai.admin` | Operators | Reload, point administration, and public session management. |
-| `mcai.group.vip` | Disabled | VIP configuration group. |
-| `mcai.group.admin` | Operators | Administrator configuration group. |
-
-## History and public sessions
-
-Private histories are scoped to each player. The console and public AI each have their own history. The default database is `plugins/McAI/sessions.db`. Back it up with the server stopped. `max-context-rounds` controls how many stored rounds are sent to the model. A private limit of `0` disables replay while preserving saved messages. `max-sessions` limits the number of private sessions per permission group.
-
-Use `/ai session` or the Java or Bedrock menu to manage private conversations. `/ai session clear` opens a confirmation for clearing private history. Administrators can manage shared and console conversations from the main menu. Public AI responds to `@AI <question>` by default, and `/ai public setname <name>` changes the trigger. Public requests have separate costs, prompts, and context limits. The asker's logout does not cancel a public request. Context templates support `{player}` and optional PlaceholderAPI placeholders.
-
-The default `ai.sessions.title.mode` is `same-model`. For a conversation handled by DeepSeek, both `same-model` and `deepseek` use the native title from the first chat response. If the title is missing or invalid, McAI uses a local fallback without a second API request. For other providers, `same-model` requests a title from the current model and `deepseek` requests it from the configured DeepSeek connection. `none` disables automatic titles. Manually assigned titles are preserved. Use `ai.sessions.display` to configure who can see provider/model and title status and which time zone is used in session views.
-
-## Points and limits
-
-Private modes use `points.*-cost`; public requests use `ai.public.cost-points`. Vault and an economy plugin enable point purchases. Administrators can use give/take to adjust points.
-
-Permission groups are matched in file order; the last matching group wins, with `default` as fallback. `max-points: -1` means unlimited daily points. `max-question-length: 0` means unlimited question length. Purchase limits and request frequency are configured separately.
+| `mcai.use` | Everyone | Plugin/private AI commands |
+| `mcai.public.use` | Everyone | Public AI, also subject to plan access |
+| `mcai.admin` | Operators | Administrative commands |
+| `mcai.group.vip` | Disabled | Match the example VIP plan |
+| `mcai.group.admin` | Operators | Match the example administrator plan |
 
 ## Build and validation
 
-Use Java 21 or later and Maven. On Windows, run `build.bat`. On Linux or macOS, run `bash build.sh`. Use the arrow keys and Enter to choose the configuration comment language and dependency mode. English appears first and is preselected. Press B in the dependency menu to go back or Q to quit.
+Use Java 21 or later and Maven. Run `build.bat` on Windows or `bash build.sh` on Linux/macOS. The interactive scripts select configuration language and dependency mode, with English preselected. Use arrow keys and Enter, B to go back, or Q to quit.
 
-For scripted builds, pass a language (`en_US` or `zh_CN`) and dependency mode (`paper` or `bundled`).
+Scripted examples:
 
-```text
+```bat
+build.bat zh_CN paper
 build.bat en_US paper
 build.bat zh_CN bundled
-bash build.sh en_US paper
-bash build.sh zh_CN bundled
+build.bat en_US bundled
 ```
 
-The `paper` mode creates `target/mcai-1.0.3-paper.jar` and declares Gson and SQLite JDBC in `plugin.yml` for Paper or Folia to load. The `bundled` mode creates `target/mcai-1.0.3.jar` with Gson and SQLite JDBC included. Each build cleans `target/`, so copy any artifact you want to keep before selecting another combination. Both config templates expose the same settings. The scripts print the absolute path to the plugin JAR on success and the path to the retained Maven log on failure.
+```bash
+bash build.sh zh_CN paper
+bash build.sh en_US paper
+bash build.sh zh_CN bundled
+bash build.sh en_US bundled
+```
 
-The GitHub release includes the two `paper` plugin JARs plus source and Javadoc JARs. Use the scripts above to build your preferred combination locally. Run `mvn clean verify` for a bundled build with Chinese configuration comments and the Maven test suite.
+`paper` produces `target/mcai-1.0.4-paper.jar`, declaring Gson and SQLite JDBC for server loading. **For a self-contained dependency version, run either script with `bundled`** to produce `target/mcai-1.0.4.jar` with both libraries included. Paper API and optional server integrations remain provided by the server. Each build cleans `target/`; copy artifacts before building another combination. The release publishes the two Paper plugin variants, sources, and Javadoc; bundled plugin variants are built locally as needed.
+
+For direct Maven builds:
+
+```text
+mvn -B -ntp clean verify
+mvn -B -ntp -Ppaper-libraries -Dmcai.config.directory=src/main/config/en_US clean package
+```
+
+`validate-variants.ps1` builds all four language/dependency combinations, runs the regression suite for each, and checks resource uniqueness, exact configuration contents, and dependency packaging. Generated logs and artifacts stay under `validation-artifacts/` locally.
+
+Tests and local HTTP fixtures verify protocol bodies, configuration, accounting, storage, reload behavior, and menu logic. They do not establish compatibility with every live provider model or actual Paper/Folia, Java/Bedrock, Vault, or Floodgate installations. See [acceptance boundaries](REFACTOR-STATUS.md#real-environment-boundaries) before deployment; Bash execution is not verified in the Windows build environment.
 
 ## License
 

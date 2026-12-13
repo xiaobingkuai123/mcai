@@ -76,40 +76,18 @@ public class AnthropicAdapter implements ApiAdapter {
         JsonObject body = new JsonObject(); body.addProperty("model", model); body.add("messages", a);
         if (systemBlocks.size() > 0) body.add("system", systemBlocks);
         body.addProperty("max_tokens", o.maxTokens()); body.addProperty("stream", o.streaming());
-        configureThinking(body, model, o);
-        if (ModelCapabilities.anthropic(model).temperature() && "disabled".equals(
-                body.getAsJsonObject("thinking").get("type").getAsString())) {
-            body.addProperty("temperature", o.temperature());
-        }
-        return HttpRequest.newBuilder().uri(URI.create(ApiUrls.v1(baseUrl, "/messages")))
-                .header("Content-Type", "application/json").header("x-api-key", key).header("anthropic-version", apiVersion)
+        if(o.parameters()!=null) {body.remove("max_tokens");NativeParameters.merge(body,o.parameters());}
+        else configureThinking(body,model,o);
+        return authenticated(HttpRequest.newBuilder().uri(URI.create(ApiUrls.v1(baseUrl, "/messages"))), key)
+                .header("Content-Type", "application/json").header("anthropic-version", apiVersion)
                 .timeout(Duration.ofSeconds(o.timeoutSeconds())).POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
     }
     public static void configureThinking(JsonObject body, String model, ApiRequestOptions o) {
         if ("reasoning".equals(o.display())) throw new IllegalArgumentException("Anthropic does not expose raw reasoning; use summary or none");
         if (!java.util.Set.of("none", "summary").contains(o.display())) throw new IllegalArgumentException("Invalid Anthropic display");
-        var capabilities = ModelCapabilities.anthropic(model);
-        String effort = ModelCapabilities.normalize(o.reasoningEffort());
-        if (effort.isEmpty()) effort = "medium";
-        if ((o.thinkingEnabled() || capabilities.mandatory()) && !capabilities.efforts().contains(effort)) {
-            throw new IllegalArgumentException("Unsupported Anthropic effort '" + effort + "' for model '" + model + "'");
-        }
-        if (o.thinkingEnabled() && !capabilities.adaptive() && !capabilities.budget()) {
-            throw new IllegalArgumentException("Anthropic model '" + model + "' does not support thinking");
-        }
         JsonObject t = new JsonObject();
-        if (capabilities.betweenTools() && (!o.thinkingEnabled() || "low".equals(effort))) {
-            t.addProperty("type", "between_tools");
-            JsonObject output = new JsonObject(); output.addProperty("effort", "low"); body.add("output_config", output);
-        } else if (capabilities.adaptive() && (o.thinkingEnabled() || capabilities.mandatory())) {
-            t.addProperty("type", "adaptive"); t.addProperty("display", "none".equals(o.display()) ? "omitted" : "summarized");
-            JsonObject output = new JsonObject(); output.addProperty("effort", o.thinkingEnabled() ? effort : "low"); body.add("output_config", output);
-        } else if (o.thinkingEnabled()) {
-            int budget = o.thinkingBudget();
-            if (budget < 1024 || budget >= o.maxTokens()) throw new IllegalArgumentException("Anthropic thinking requires budget >= 1024 and max_tokens > budget");
-            t.addProperty("type", "enabled"); t.addProperty("budget_tokens", budget);
-            t.addProperty("display", "none".equals(o.display()) ? "omitted" : "summarized");
-        } else t.addProperty("type", "disabled");
+        t.addProperty("type",o.thinkingEnabled()?"enabled":"disabled");
+        if(o.thinkingEnabled()) t.addProperty("budget_tokens",o.thinkingBudget());
         body.add("thinking", t);
     }
     private static JsonElement contentBlock(Message message) {
@@ -122,6 +100,10 @@ public class AnthropicAdapter implements ApiAdapter {
             JsonObject block = new JsonObject(); block.addProperty("type", type); block.addProperty("data", message.content()); return block;
         }
         JsonObject block = new JsonObject(); block.addProperty("type", "text"); block.addProperty("text", message.content()); return block;
+    }
+    private static HttpRequest.Builder authenticated(HttpRequest.Builder builder,String key) {
+        if(key!=null&&!key.isBlank())builder.header("x-api-key",""+key);
+        return builder;
     }
     @Override public AdapterResponse parseResponse(String text) throws cn.xiaobingkuai123.mcai.AiStreamClient.ProtocolException {
         try { return parsePayload(text); }

@@ -25,14 +25,18 @@ public final class PlayerStreamOutput {
     private static final class PreviewState { final boolean answering; final String text; PreviewState(boolean a,String t){answering=a;text=t;} }
     private volatile PreviewState previewState=new PreviewState(false,"");
     private BossBar bar; private boolean displayedAnswerPhase; private long lastTickErrorLog;
-    public PlayerStreamOutput(McAI plugin, Player player) {
-        this(plugin, player, plugin.schedulerAdapter, generationValid(plugin, player.getUniqueId()), key -> plugin.languageManager.get(player, key),
-                () -> plugin.soundManager.playAnswer(player), plugin.getLogger(),
-                plugin.getConfig().getLong("ai.personal.streaming.update-ticks", 4),
-                plugin.getConfig().getInt("ai.personal.streaming.preview-code-points", 48),
-                plugin.getConfig().getBoolean("ai.personal.streaming.show-thinking-in-chat", true),
-                plugin.getConfig().getLong("ai.personal.streaming.bossbar-hold-ticks", 40),
-                StreamFlushPolicy.bufferPoints(plugin.getConfig(), "ai.personal.streaming.reasoning-buffer-code-points"));
+    public PlayerStreamOutput(McAI plugin, Player player) { this(plugin,player,plugin.getConfig()); }
+    PlayerStreamOutput(McAI plugin,Player player,org.bukkit.configuration.ConfigurationSection configuration) {
+        this(plugin,player,configuration,plugin.languages(),plugin.sounds());
+    }
+    PlayerStreamOutput(McAI plugin,Player player,org.bukkit.configuration.ConfigurationSection configuration,LanguageManager language,SoundManager sounds) {
+        this(plugin, player, plugin.schedulerAdapter, generationValid(plugin, player.getUniqueId()), key -> language.get(player, key),
+                () -> sounds.playAnswer(player), plugin.getLogger(),
+                configuration.getLong("ai.personal.streaming.update-ticks", 4),
+                configuration.getInt("ai.personal.streaming.preview-code-points", 48),
+                configuration.getBoolean("ai.personal.streaming.show-thinking-in-chat", true),
+                configuration.getLong("ai.personal.streaming.bossbar-hold-ticks", 40),
+                StreamFlushPolicy.bufferPoints(configuration, "ai.personal.streaming.reasoning-buffer-code-points"));
     }
 
     private static java.util.function.BooleanSupplier generationValid(McAI plugin, java.util.UUID id) {
@@ -112,7 +116,10 @@ public final class PlayerStreamOutput {
     public synchronized void closeNow(){closed.set(true);pendingReasoningChunks.clear();pendingChatReasoning.setLength(0);hideBar();} public synchronized void closeOnDisable(){closed.set(true);pendingReasoningChunks.clear();}
     private void hideBar(){if(bar!=null){player.hideBossBar(bar);bar=null;}}
     public static void sendText(McAI plugin, Player player, String labelKey, String text, ChatColor color) {
-        player.sendMessage(plugin.languageManager.get(player, labelKey));
+        sendText(plugin.languages(),player,labelKey,text,color);
+    }
+    static void sendText(LanguageManager language,Player player,String labelKey,String text,ChatColor color) {
+        player.sendMessage(language.get(player, labelKey));
         if (text != null && !text.isBlank()) sendBody(player, text, color);
     }
 }

@@ -1,0 +1,104 @@
+# --------------------------------
+# McAI 玩家权限方案
+#
+# 配置免费额度、购买规则、AI 访问范围、请求和会话上限。
+#
+# 项目：https://github.com/xiaobingkuai123/mcai
+# --------------------------------
+# 玩家未匹配任何非空 permission 时使用的方案 ID，必须存在于 plans。
+default-plan: default
+# 方案 ID 使用小写字母、数字、_、-，且首字符必须为小写字母或数字。
+# 匹配到多个方案时只采用 priority 最高者，不叠加额度；所有 priority 必须唯一。
+# extends 支持单父方案继承：映射递归合并，列表整体替换；禁止循环继承。
+# 方案福利不代替 mcai.use 等命令权限；mcai.admin 本身不等于无限积分。
+# 每日余额 = 当前方案免费积分 + 当日购买积分 - 当日已用积分。
+# 服务器 JVM 本地日期跨日后，购买积分和已用积分都会重置；购买积分不会保留到次日。
+# 会话显示时区不会影响该重置日期，切换方案也不会追溯区分历史消耗来源。
+plans:
+  default:
+    # 方案匹配优先级，整数，数值越大越优先。
+    priority: 0
+    # 匹配方案所需权限；空字符串不参与权限匹配，可作为 default-plan 的回退。
+    permission: ''
+    # 每日免费积分：0 为无免费额度，-1 为无限，其余必须为非负整数。
+    daily-free-points: 10
+    # 积分购买设置；需要 Vault 和可用的经济服务提供者。
+    purchase:
+      # 是否允许此方案购买积分。
+      enabled: true
+      # 每积分所需的服务器经济货币，必须为大于 0 的有限数。
+      price-per-point: 100.0
+      # 每日最多购买的积分数量，0 禁止购买，-1 不限制每日数量。
+      daily-limit: 20
+      # 单次最少购买积分，整数且至少为 1。
+      min: 1
+      # 单次最多购买积分，不得小于 min；仍受 daily-limit 限制。
+      max: 20
+    access:
+      # 可访问组的列表：* 包含将来新增的组，!id 排除指定组，[] 拒绝全部组。
+      # 带 * 或 ! 的规则请保留引号；显式列出组可避免自动开放新增高价选项。
+      groups:
+      - deepseek
+      - openai
+      # 已授权组内的选项限制：缺省允许该组全部选项，[] 拒绝全部，支持 * 和 !id。
+      # 此处不能开放 access.groups 未授权的组；继承时各组选项列表整体替换。
+      options:
+        deepseek:
+        - 'off'
+        - low
+        openai:
+        - fast
+      # 是否允许使用公共 AI；还需 mcai.use、mcai.public.use 等相应权限。
+      public: true
+    request:
+      # 玩家问题长度上限，按 Java UTF-16 字符数计，0 或负数表示不限制。
+      max-question-length: 200
+      # 滑动 60 秒内允许的玩家请求数，非负整数；0 会拒绝请求，不表示不限量。
+      # 仅在 config.yml 的 rate-limit.enabled 为 true 时生效。
+      per-minute: 3
+    sessions:
+      # 玩家会话数量上限，整数且至少为 1；不会自动删除已有会话。
+      max-count: 10
+      # 私人请求使用的历史问答轮数，非负整数；一轮为一条用户问题和对应回答。
+      # sliding 下 0 不携带历史，accumulate 下 0 无法开始新轮次。
+      context-rounds: 5
+      # 上下文模式：sliding 滚动保留最近轮次；accumulate 达到轮数上限后提示处理会话。
+      mode: sliding
+      # 分别控制新建、打开、重命名、删除、清空和查看会话；省略的操作默认允许。
+      operations:
+        new: true
+        open: true
+        rename: true
+        delete: true
+        clear: true
+        view: true
+  # VIP 示例：继承默认方案；access.groups 和各组选项列表替换父方案的对应列表。
+  vip:
+    extends: default
+    permission: mcai.group.vip
+    priority: 10
+    daily-free-points: 50
+    access:
+      groups:
+      - deepseek
+      - openai
+      - high
+      options:
+        deepseek:
+        - '*'
+        openai:
+        - '*'
+    sessions:
+      max-count: 30
+      context-rounds: 10
+  # 管理福利方案示例；需要 mcai.group.admin，不能仅凭 mcai.admin 匹配此方案。
+  admin:
+    extends: vip
+    permission: mcai.group.admin
+    priority: 100
+    daily-free-points: -1
+    sessions:
+      max-count: 100
+      context-rounds: 20
+
+# context-rounds 为 0：sliding 不回放历史但允许新请求；accumulate 拒绝新轮次。数据库消息保留。

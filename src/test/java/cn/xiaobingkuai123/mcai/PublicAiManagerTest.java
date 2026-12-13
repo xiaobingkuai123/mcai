@@ -37,8 +37,8 @@ class PublicAiManagerTest {
     @Test void packagedPublicConfigurationIsIndependent() throws Exception {
         var config = new YamlConfiguration();
         config.load(Path.of("src/main/resources/config.yml").toFile());
-        assertEquals("openai", config.getString("ai.public.provider"));
-        assertEquals("gpt-6.1-sol", config.getString("ai.public.model"));
+        assertEquals("deepseek", config.getString("ai.public.adapter"));
+        assertEquals("deepseek-flash", config.getString("ai.public.model"));
         assertNull(config.get("ai.public.history"));
         assertNull(config.get("ai.public.api-key"));
         assertEquals(20, config.getInt("ai.public.context.max-rounds"));

@@ -2,7 +2,11 @@ package cn.xiaobingkuai123.mcai.adapter;
 
 public record ApiRequestOptions(double temperature, double topP, int maxTokens, int timeoutSeconds,
                                 int maxRetries, boolean streaming, boolean thinkingEnabled,
-                                int thinkingBudget, String reasoningEffort, String cachedContent, boolean includeThoughts, String display, boolean titleEnabled) {
+                                int thinkingBudget, String reasoningEffort, String cachedContent, boolean includeThoughts, String display, boolean titleEnabled, String nativeParameters) {
+    public ApiRequestOptions(double temperature, double topP, int maxTokens, int timeoutSeconds, int maxRetries, boolean streaming, boolean thinkingEnabled, int thinkingBudget, String reasoningEffort, String cachedContent, boolean includeThoughts, String display, boolean titleEnabled) {
+        this(temperature,topP,maxTokens,timeoutSeconds,maxRetries,streaming,thinkingEnabled,thinkingBudget,reasoningEffort,cachedContent,includeThoughts,display,titleEnabled,null);
+    }
+    public com.google.gson.JsonObject parameters() { return nativeParameters == null ? null : com.google.gson.JsonParser.parseString(nativeParameters).getAsJsonObject(); }
     public ApiRequestOptions(double temperature, double topP, int maxTokens, int timeoutSeconds,
                              int maxRetries, boolean streaming, boolean thinkingEnabled,
                              int thinkingBudget, String reasoningEffort, String cachedContent,
