@@ -225,18 +225,17 @@ gui-sessions-btn-lore: Browse, resume, or delete your sessions.
 gui-new-session-btn-lore: Start a new, empty session.
 gui-session-server-management-lore: Manage Public AI and console sessions.
 gui-buy-action-lore: Click to buy points for chat.
-session-command-help: /ai session list [page] | new | open <ID> | rename <ID> <name>
-  | delete <ID> | view <ID> | clear
-session-command-invalid: Invalid arguments. Use /ai session for help.
+session-command-help: '/ai session list [page] | new | open <number> | view <number> | rename <number> <name> | delete <number> | clear'
+session-command-invalid: 'Usage: /ai session open|view|delete <number> or --id <internal-ID>; rename takes the same address followed by a name. Numbers must be positive integers.'
 session-command-page-invalid: The page number is invalid or out of range.
-session-command-id-invalid: Enter a valid session ID.
+session-command-id-invalid: 'Enter a positive session number.'
 session-command-name-invalid: Use 1 to {limit} characters without control or formatting
   characters.
 session-command-renamed: Session renamed to {name}.
-session-command-opened: Active session switched.
-session-command-not-found: Session not found.
+session-command-opened: 'Switched to session #{number}.'
+session-command-not-found: 'Session does not exist or access is denied.'
 session-command-page: Private sessions (page {page}/{pages})
-session-command-row: ID {id} | {name} | Updated {updated}
+session-command-row: '#{id} | {name} | Updated {updated}'
 log-cache-unreported: AI prompt cache usage was not reported.
 log-cache-hit: AI prompt cache hit (field {field}, hit tokens {hit}, miss tokens {miss}).
 log-cache-miss: AI prompt cache miss (field {field}, hit tokens {hit}, miss tokens
@@ -246,13 +245,12 @@ gui-session-rename-input: Enter the new session name.
 help-menu: '&a/ai &7- Open the main menu (alias: /askai)'
 help-admin-menu: '&a/ai &7- Open the menu to manage Public AI and console sessions'
 help-session-menu: '&a/ai session &7- Open private session management'
-help-session-list: '&a/ai session list [page] &7- List private sessions and their
-  IDs'
+help-session-list: '&a/ai session list [page] &7- List private sessions and their display numbers'
 help-session-new: '&a/ai session new &7- Create and switch to a private session'
-help-session-open: '&a/ai session open <ID> &7- Switch sessions'
-help-session-rename: '&a/ai session rename <ID> <name> &7- Rename a session'
-help-session-delete: '&a/ai session delete <ID> &7- Confirm deletion of a session'
-help-session-view: '&a/ai session view <ID> &7- View conversation history'
+help-session-open: '&a/ai session open <number> &7- Switch sessions'
+help-session-rename: '&a/ai session rename <number> <name> &7- Rename a session'
+help-session-delete: '&a/ai session delete <number> &7- Confirm deletion of a session'
+help-session-view: '&a/ai session view <number> &7- View conversation history'
 help-session-clear: '&c/ai session clear &7- Confirm clearing all private history'
 help-console-chat: /ai chat <group> <option> <message>
 help-console-clear: '&c/ai clear &7- Clear console session history'
@@ -273,3 +271,7 @@ stream-stop-success: Stopped your private AI request.
 stream-stop-idle: There is no private AI request running.
 help-stop: /ai stop - Stop your private AI request
 configuration-changed: Configuration changed; please select again.
+session-internal-id: 'Internal ID: {id}'
+help-session-internal-id: '/ai session open|view|delete --id <internal-ID>; /ai session rename --id <internal-ID> <name> (own sessions only)'
+help-admin-session-view: '/ai admin session view --id <internal-ID> [page] - Read-only review across owners'
+session-review-header: 'Read-only review | Scope: {scope} | Identity: {owner} | Display number: #{number} | Internal ID: {id} | Title: {name} | Created: {created} | Updated: {updated} | Page {page}/{pages}'

@@ -27,7 +27,7 @@ class AdapterRequestTest {
         return JsonParser.parseString(new String(result.get(), StandardCharsets.UTF_8)).getAsJsonObject();
     }
     @Test void stableOpenAiRequestRetainsOrderedRolesAndStreaming() throws Exception {
-        var options = new ApiRequestOptions(.25, .8, 100, 30, 0, true, false, 2048, "low");
+        var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("chat", 100, 30, 0, true, false, 2048, "low", null, false, "summary", false, null);
         List<ApiAdapter.Message> messages = List.of(new ApiAdapter.Message("system", "s"), new ApiAdapter.Message("user", "u"), new ApiAdapter.Message("assistant", "a"), new ApiAdapter.Message("user", "latest"));
         JsonObject first = body(new OpenAIAdapter(30).buildRequest("https://api.openai.com", "key", "m", messages, options));
         JsonArray a = first.getAsJsonArray("messages");
@@ -39,25 +39,25 @@ class AdapterRequestTest {
         assertFalse(first.has("top_p"));
     }
     @Test void deepseekEnablesThinkingOnlyInThinkMode() throws Exception {
-        var think = new ApiRequestOptions(.4, .9, 100, 30, 0, false, true, 2048, "high");
+        var think = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("deepseek", 100, 30, 0, false, true, 2048, "high", null, true, "summary", false, null);
         JsonObject thinkBody = body(new DeepSeekAdapter(30).buildRequest("https://api.deepseek.com", "key", "m", List.of(), think));
         assertEquals("enabled", thinkBody.getAsJsonObject("thinking").get("type").getAsString());
         assertFalse(thinkBody.has("temperature"));
 
-        var normal = new ApiRequestOptions(.4, .9, 100, 30, 0, false, false, 2048, "high");
+        var normal = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("deepseek", 100, 30, 0, false, false, 2048, "high", null, false, "summary", false, null);
         JsonObject normalBody = body(new DeepSeekAdapter(30).buildRequest("https://api.deepseek.com", "key", "m", List.of(), normal));
         assertEquals("disabled", normalBody.getAsJsonObject("thinking").get("type").getAsString());
         assertFalse(normalBody.has("temperature"));
     }
 
     @Test void openAiReasoningUsesCompletionTokenField() throws Exception {
-        var o=new ApiRequestOptions(.4,.9,100,30,0,false,true,0,null,null,false,"none",false,"{\"max_completion_tokens\":100,\"reasoning_effort\":\"high\"}");
-        var json=body(new OpenAIAdapter(30).buildRequest("https://example.test","key","unknown",List.of(),o));
+        var o=cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("responses", 100, 30, 0, false, true, 0, null, null, false, "none", false, "{\"max_completion_tokens\":100,\"reasoning_effort\":\"high\"}");
+        var json=body(new OpenAIAdapter(30).buildRequest("https://example.test", "key", "unknown", List.of(), o));
         assertEquals(100,json.get("max_completion_tokens").getAsInt());assertFalse(json.has("max_tokens"));
     }
 
     @Test void openAiNormalModeKeepsStandardCompletionField() throws Exception {
-        var options = new ApiRequestOptions(.4, .9, 100, 30, 0, false, false, 2048, "high");
+        var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("chat", 100, 30, 0, false, false, 2048, "high", null, false, "summary", false, null);
         JsonObject request = body(new OpenAIAdapter(30).buildRequest("https://api.openai.com", "key", "gpt-4o-mini", List.of(), options));
         assertTrue(request.has("max_tokens"));
         assertFalse(request.has("max_completion_tokens"));
@@ -65,7 +65,7 @@ class AdapterRequestTest {
     }
 
     @Test void anthropicThinkingUsesEnabledBudget() throws Exception {
-        var options = new ApiRequestOptions(.4, .9, 4096, 30, 0, false, true, 2048, "high");
+        var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 4096, 30, 0, false, true, 2048, "high", null, true, "summary", false, null);
         JsonObject request = body(new AnthropicAdapter(30, "2023-06-01").buildRequest("https://api.anthropic.com", "key", "claude-sonnet-4", List.of(new ApiAdapter.Message("system", "s")), options));
         assertEquals("enabled", request.getAsJsonObject("thinking").get("type").getAsString());
         assertEquals(2048, request.getAsJsonObject("thinking").get("budget_tokens").getAsInt());
@@ -73,7 +73,7 @@ class AdapterRequestTest {
     }
 
     @Test void geminiDisablesThinkingInNormalMode() throws Exception {
-        var options = new ApiRequestOptions(.4, .9, 100, 30, 0, false, false, 2048, "high");
+        var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("gemini", 100, 30, 0, false, false, 2048, "high", null, false, "summary", false, null);
         HttpRequest httpRequest = new GeminiAdapter(30).buildRequest("https://generativelanguage.googleapis.com", "key", "gemini-2.5-flash", List.of(), options);
         JsonObject request = body(httpRequest);
         assertEquals(0, request.getAsJsonObject("generationConfig").getAsJsonObject("thinkingConfig").get("thinkingBudget").getAsInt());
@@ -83,7 +83,7 @@ class AdapterRequestTest {
 
     @Test void anthropicThinkingReplayPreservesSignature() throws Exception {
         var messages = List.of(new ApiAdapter.Message("user", "u"), new ApiAdapter.Message("assistant", "thought", "thinking", "sig"), new ApiAdapter.Message("assistant", "answer"));
-        var options = new ApiRequestOptions(.4, .9, 4096, 30, 0, false, true, 2048, "high");
+        var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 4096, 30, 0, false, true, 2048, "high", null, true, "summary", false, null);
         JsonObject request = body(new AnthropicAdapter(30).buildRequest("https://api.anthropic.com", "key", "claude-sonnet-4", messages, options));
         JsonArray content = request.getAsJsonArray("messages").get(1).getAsJsonObject().getAsJsonArray("content");
         assertEquals(2, content.size());
@@ -92,13 +92,13 @@ class AdapterRequestTest {
         assertEquals("text", content.get(1).getAsJsonObject().get("type").getAsString());
     }
     @Test void responsesSummaryUsesExactAllowListAndLevel() throws Exception {
-        var options = new ApiRequestOptions(.4, .9, 100, 30, 0, false, true, 2048, "high");
-        var adapter = new OpenAIResponsesAdapter(30, true, java.util.Set.of("gpt-6.1-sol"), "detailed");
+        var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("responses", 100, 30, 0, false, true, 2048, "high", null, true, "summary", false, null);
+        var adapter = new OpenAIResponsesAdapter(30);
         JsonObject supported = body(adapter.buildRequest("https://api.openai.com", "key", "gpt-6.1-sol", List.of(), options));
-        assertEquals("detailed", supported.getAsJsonObject("reasoning").get("summary").getAsString());
+        assertEquals("auto", supported.getAsJsonObject("reasoning").get("summary").getAsString());
         JsonObject unsupported = body(adapter.buildRequest("https://api.openai.com", "key", "gpt-6.1-solution", List.of(), options));
-        assertEquals("detailed",unsupported.getAsJsonObject("reasoning").get("summary").getAsString());
-        var normal = new ApiRequestOptions(.4, .9, 100, 30, 0, false, false, 2048, "high");
+        assertEquals("auto",unsupported.getAsJsonObject("reasoning").get("summary").getAsString());
+        var normal = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("responses", 100, 30, 0, false, false, 2048, "high", null, false, "summary", false, null);
         assertFalse(body(adapter.buildRequest("https://api.openai.com", "key", "gpt-6.1-sol", List.of(), normal)).has("reasoning"));
         assertFalse(body(new OpenAIAdapter(30).buildRequest("https://api.openai.com", "key", "gpt-6.1-sol", List.of(), options)).has("summary"));
     }
@@ -109,32 +109,29 @@ class AdapterRequestTest {
     }
 
     @Test void anthropicThinkingRequestsSummarizedDisplay() throws Exception {
-        var options = new ApiRequestOptions(.4, .9, 4096, 30, 0, false, true, 2048, "high");
+        var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 4096, 30, 0, false, true, 2048, "high", null, true, "summary", false, null);
         JsonObject request = body(new AnthropicAdapter(30).buildRequest("https://api.anthropic.com", "key", "claude-sonnet-4", List.of(), options));
         assertFalse(request.getAsJsonObject("thinking").has("display"));
     }
 
     @Test void publicThinkingOptionsReachProviderWithoutPrivateDefaults() throws Exception {
-        var adapter = new OpenAIResponsesAdapter(30, true, java.util.Set.of("public-model"), "auto");
+        var adapter = new OpenAIResponsesAdapter(30);
         var messages = List.of(new ApiAdapter.Message("user", "question"));
-        var on = body(adapter.buildRequest("https://example.test", "key", "public-model", messages,
-                new ApiRequestOptions(.7,1,8192,30,0,true,true,2048,"high")));
+        var on = body(adapter.buildRequest("https://example.test", "key", "public-model", messages, cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("responses", 8192, 30, 0, true, true, 2048, "high", null, true, "summary", false, null)));
         assertEquals("public-model", on.get("model").getAsString());
         assertEquals("high", on.getAsJsonObject("reasoning").get("effort").getAsString());
         assertEquals("auto", on.getAsJsonObject("reasoning").get("summary").getAsString());
-        var off = body(adapter.buildRequest("https://example.test", "key", "public-model", messages,
-                new ApiRequestOptions(.7,1,8192,30,0,true,false,0,null)));
+        var off = body(adapter.buildRequest("https://example.test", "key", "public-model", messages, cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("responses", 8192, 30, 0, true, false, 0, null, null, false, "summary", false, null)));
         assertFalse(off.has("reasoning"));
-        var anthropic = body(new AnthropicAdapter(30).buildRequest("https://example.test", "key", "claude-sonnet-4", messages,
-                new ApiRequestOptions(.7,1,8192,30,0,true,true,2048,"high")));
+        var anthropic = body(new AnthropicAdapter(30).buildRequest("https://example.test", "key", "claude-sonnet-4", messages, cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 8192, 30, 0, true, true, 2048, "high", null, true, "summary", false, null)));
         assertEquals(2048,anthropic.getAsJsonObject("thinking").get("budget_tokens").getAsInt());
         assertFalse(anthropic.getAsJsonObject("thinking").has("display"));
     }
 
 
     @Test void nativeTitleOptionOnlyAppliesToDeepSeekRequests() throws Exception {
-        var off = new ApiRequestOptions(.7, 1, 128, 5, 0, false, false, 0, "low", null, false, "none");
-        var on = new ApiRequestOptions(.7, 1, 128, 5, 0, false, false, 0, "low", null, false, "none", true);
+        var off = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("deepseek", 128, 5, 0, false, false, 0, "low", null, false, "none", false, null);
+        var on = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("deepseek", 128, 5, 0, false, false, 0, "low", null, false, "none", true, null);
         var messages = java.util.List.of(new ApiAdapter.Message("user", "Question"));
         var deepSeek = new DeepSeekAdapter(5);
         assertFalse(off.titleEnabled());
@@ -161,8 +158,7 @@ class AdapterRequestTest {
 
     @Test void deepSeekUsesChatReasoningAndEffortWithoutAnySummaryParameter() throws Exception {
         var adapter = new DeepSeekAdapter(30);
-        var request = adapter.buildRequest("https://api.deepseek.com", "key", "deepseek-flash", List.of(),
-                new ApiRequestOptions(.7, 1, 8192, 30, 0, true, true, 2048, "high"));
+        var request = adapter.buildRequest("https://api.deepseek.com", "key", "deepseek-flash", List.of(), cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("deepseek", 8192, 30, 0, true, true, 2048, "high", null, true, "summary", false, null));
         assertEquals("/chat/completions", request.uri().getPath());
         var json = body(request);
         assertEquals("enabled", json.getAsJsonObject("thinking").get("type").getAsString());
@@ -174,7 +170,7 @@ class AdapterRequestTest {
     @Test void geminiThoughtOutputAndInternalBudgetRemainIndependentWithoutSummaryWhitelist() throws Exception {
         for (String model : List.of("gemini-2.5-flash", "gemini-2.5-flash-lite")) {
             for (boolean include : List.of(true, false)) {
-                var options = new ApiRequestOptions(.7, 1, 8192, 30, 0, true, true, 2048, "high", null, include);
+                var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("gemini", 8192, 30, 0, true, true, 2048, "high", null, include, "summary", false, null);
                 var request = new GeminiAdapter(30).buildRequest("https://generativelanguage.googleapis.com", "key", model, List.of(), options);
                 assertTrue(request.uri().getPath().endsWith(":generateContent"));
                 var thinking = body(request).getAsJsonObject("generationConfig").getAsJsonObject("thinkingConfig");
@@ -188,16 +184,15 @@ class AdapterRequestTest {
     @Test void geminiLevelModelsSendLevelAlongsideIndependentIncludeThoughts() throws Exception {
         for(boolean include:List.of(true,false)) {
             String nativeJson="{\"generationConfig\":{\"thinkingConfig\":{\"thinkingLevel\":\"admin-level\",\"includeThoughts\":"+include+"}}}";
-            var o=new ApiRequestOptions(.7,1,100,30,0,false,true,0,null,null,include,"summary",false,nativeJson);
-            var json=body(new GeminiAdapter(30).buildRequest("https://example.test","key","unknown",List.of(),o));
+            var o=cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("gemini", 100, 30, 0, false, true, 0, null, null, include, "summary", false, nativeJson);
+            var json=body(new GeminiAdapter(30).buildRequest("https://example.test", "key", "unknown", List.of(), o));
             assertEquals(JsonParser.parseString(nativeJson).getAsJsonObject().get("generationConfig"),json.get("generationConfig"));
         }
     }
 
     @Test void geminiPrivateLegacyOptionsStillRequestThoughtsAndEmptyThoughtsDoNotHideAnswers() throws Exception {
         var adapter = new GeminiAdapter(30);
-        var json = body(adapter.buildRequest("https://example.test", "key", "gemini-2.5-flash", List.of(),
-                new ApiRequestOptions(.7, 1, 8192, 30, 0, true, true, 4096, "medium")));
+        var json = body(adapter.buildRequest("https://example.test", "key", "gemini-2.5-flash", List.of(), cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("gemini", 8192, 30, 0, true, true, 4096, "medium", null, true, "summary", false, null)));
         assertTrue(json.getAsJsonObject("generationConfig").getAsJsonObject("thinkingConfig").get("includeThoughts").getAsBoolean());
         var response = adapter.parseResponse("{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"thought\":true,\"text\":\"\"},{\"text\":\"one\"},{\"thought\":false,\"text\":\"two\"},{\"thoughtSignature\":\"secret\"}]}}]}");
         assertNull(response.reasoning()); assertEquals("onetwo", response.content());
@@ -207,7 +202,7 @@ class AdapterRequestTest {
     @Test void deepSeekUrlsPreserveExplicitPrefixes() throws Exception {
         for (String base : List.of("https://api.deepseek.com", "https://api.deepseek.com/", "https://api.deepseek.com/v1", "https://api.deepseek.com/v1/", "https://proxy.test/prefix/v1///")) {
             assertEquals(base.replaceAll("/+$", "") + "/chat/completions", ApiUrls.deepSeekChatCompletions(base));
-            var request = new DeepSeekAdapter(30).buildRequest(base,"key","deepseek-flash",List.of(),new ApiRequestOptions(.7,1,4096,30,0,true,true,2048,"high"));
+            var request = new DeepSeekAdapter(30).buildRequest(base, "key", "deepseek-flash", List.of(), cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("deepseek", 4096, 30, 0, true, true, 2048, "high", null, true, "summary", false, null));
             assertFalse(request.uri().getPath().contains("/v1/v1/"));
             assertEquals("deepseek-flash",body(request).get("model").getAsString());
             assertTrue(body(request).getAsJsonObject("stream_options").get("include_usage").getAsBoolean());
@@ -217,8 +212,8 @@ class AdapterRequestTest {
     @Test void adaptiveCapabilitiesAndDisplayAreValidated() throws Exception {
         for(String type:List.of("adaptive","enabled","disabled","between_tools")) {
             String nativeJson="{\"thinking\":{\"type\":\""+type+"\"},\"output_config\":{\"effort\":\"custom\"}}";
-            var o=new ApiRequestOptions(.7,1,8192,30,0,false,true,2048,"high",null,false,"none",false,nativeJson);
-            var json=body(new AnthropicAdapter(30).buildRequest("https://example.test","key","unregistered",List.of(),o));
+            var o=cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("chat", 8192, 30, 0, false, true, 2048, "high", null, false, "none", false, nativeJson);
+            var json=body(new AnthropicAdapter(30).buildRequest("https://example.test", "key", "unregistered", List.of(), o));
             assertEquals(type,json.getAsJsonObject("thinking").get("type").getAsString());
             assertEquals("custom",json.getAsJsonObject("output_config").get("effort").getAsString());
         }
@@ -226,8 +221,8 @@ class AdapterRequestTest {
 
     @Test void gpt6ChatUsesExactCapabilitiesAndKeepsProtocolsSeparate() throws Exception {
         for(String model:List.of("gpt-6-luna","o3-mini","future-model")) {
-            var o=new ApiRequestOptions(.7,1,100,30,0,false,true,0,null,null,false,"none",false,"{\"reasoning_effort\":\"none\",\"max_tokens\":100}");
-            var json=body(new OpenAIAdapter(30).buildRequest("https://example.test","key",model,List.of(),o));
+            var o=cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("chat", 100, 30, 0, false, true, 0, null, null, false, "none", false, "{\"reasoning_effort\":\"none\",\"max_tokens\":100}");
+            var json=body(new OpenAIAdapter(30).buildRequest("https://example.test", "key", model, List.of(), o));
             assertEquals("none",json.get("reasoning_effort").getAsString());assertEquals(100,json.get("max_tokens").getAsInt());assertFalse(json.has("max_completion_tokens"));
         }
     }
@@ -237,8 +232,8 @@ class AdapterRequestTest {
             var config=org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(new java.io.File(path));
             assertFalse(config.contains("ai.adapters.openai.responses.reasoning-summary.supported-models"));
         }
-        var o=new ApiRequestOptions(.7,1,100,30,0,false,true,0,null,null,true,"summary",false,"{\"reasoning\":{\"effort\":\"high\",\"summary\":\"auto\"}}");
-        var json=body(new OpenAIResponsesAdapter(30).buildRequest("https://example.test","key","unregistered",List.of(),o));
+        var o=cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("responses", 100, 30, 0, false, true, 0, null, null, true, "summary", false, "{\"reasoning\":{\"effort\":\"high\",\"summary\":\"auto\"}}");
+        var json=body(new OpenAIResponsesAdapter(30).buildRequest("https://example.test", "key", "unregistered", List.of(), o));
         assertEquals("auto",json.getAsJsonObject("reasoning").get("summary").getAsString());
     }
 
@@ -247,8 +242,7 @@ class AdapterRequestTest {
                 new ApiAdapter.Message("user", "question"));
         var gemini = new GeminiAdapter(30);
         for (boolean cached : List.of(false, true)) {
-            var options = new ApiRequestOptions(.7, 1, 100, 30, 0, false, false, 0, null,
-                    cached ? "cachedContents/test" : null, false);
+            var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("gemini", 100, 30, 0, false, false, 0, null, cached ? "cachedContents/test" : null, false, "summary", false, null);
             var json = body(gemini.buildRequest("https://example.test", "key", "gemini-3.8-flash", messages, options));
             assertEquals(cached, json.has("cachedContent"));
             assertEquals(!cached, json.has("systemInstruction"));
@@ -264,10 +258,10 @@ class AdapterRequestTest {
     }
 
     @Test void geminiRejectsUnknownModelsAndUnsupportedLevels() throws Exception {
-        var on=new ApiRequestOptions(.7,1,100,30,0,false,true,99999,"minimal");
-        assertEquals(99999,GeminiAdapter.thinkingConfig("unknown",on).get("thinkingBudget").getAsInt());
-        var off=new ApiRequestOptions(.7,1,100,30,0,false,false,0,null);
-        assertEquals(0,GeminiAdapter.thinkingConfig("gemini-2.5-pro",off).get("thinkingBudget").getAsInt());
+        var on=cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("gemini", 100, 30, 0, false, true, 99999, "minimal", null, true, "summary", false, null);
+        assertEquals(99999,on.parameters().getAsJsonObject("generationConfig").getAsJsonObject("thinkingConfig").get("thinkingBudget").getAsInt());
+        var off=cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("gemini", 100, 30, 0, false, false, 0, null, null, false, "summary", false, null);
+        assertEquals(0,off.parameters().getAsJsonObject("generationConfig").getAsJsonObject("thinkingConfig").get("thinkingBudget").getAsInt());
     }
 
     @Test void deepSeekEffortAndFinishReasonsAreProviderSpecific() throws Exception {
@@ -275,11 +269,10 @@ class AdapterRequestTest {
                 "minimal", "low", "medium", "high", "xhigh", "high");
         var adapter = new DeepSeekAdapter(30);
         for (var entry : mapped.entrySet()) {
-            var options = new ApiRequestOptions(.7, 1, 100, 30, 0, false, true, 0, entry.getKey());
-            assertEquals(entry.getKey(), body(adapter.buildRequest("https://example.test", "key", "deepseek-flash",
-                    List.of(), options)).get("reasoning_effort").getAsString());
+            var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("deepseek", 100, 30, 0, false, true, 0, entry.getKey(), null, true, "summary", false, null);
+            assertEquals(entry.getKey(), body(adapter.buildRequest("https://example.test", "key", "deepseek-flash", List.of(), options)).get("reasoning_effort").getAsString());
         }
-        var arbitrary=body(new DeepSeekAdapter(30).buildRequest("https://example.test","key","unknown",List.of(),new ApiRequestOptions(.7,1,100,30,0,false,true,0,"unexpected")));
+        var arbitrary=body(new DeepSeekAdapter(30).buildRequest("https://example.test", "key", "unknown", List.of(), cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("deepseek", 100, 30, 0, false, true, 0, "unexpected", null, true, "summary", false, null)));
         assertEquals("unexpected",arbitrary.get("reasoning_effort").getAsString());
         for (var entry : java.util.Map.of("aborted", ApiAdapter.CompletionStatus.INCOMPLETE,
                 "insufficient_system_resource", ApiAdapter.CompletionStatus.FAILED).entrySet()) {
@@ -293,7 +286,7 @@ class AdapterRequestTest {
     @Test void anthropicNativeParametersPreserveDisabledAdaptiveAndBudget() throws Exception {
         var adapter=new AnthropicAdapter(30);
         for(String model:List.of("claude-mythos-5-2","claude-opus-5","unknown")) {
-            var json=body(adapter.buildRequest("https://example.test","key",model,8192,List.of(),false));
+            var json=body(adapter.buildRequest("https://example.test", "key", model, List.of(), cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 8192, 5, 0, false, false, 4096, "medium", null, false, "none", false, null)));
             assertEquals("disabled",json.getAsJsonObject("thinking").get("type").getAsString());
             assertFalse(json.has("output_config"));
         }

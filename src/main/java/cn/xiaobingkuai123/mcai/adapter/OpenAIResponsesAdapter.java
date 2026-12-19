@@ -12,22 +12,7 @@ public class OpenAIResponsesAdapter implements ApiAdapter {
     @Override
     public String protocolId() { return "responses"; }
 
-    private final int timeoutSeconds;
-    private final boolean summaryEnabled;
-    private final Set<String> summaryModels;
-    private final String summaryLevel;
-
-    public OpenAIResponsesAdapter(int timeoutSeconds) { this(timeoutSeconds, false, Set.of(), "auto"); }
-    public OpenAIResponsesAdapter(int timeoutSeconds, boolean summaryEnabled, Set<String> summaryModels, String summaryLevel) {
-        this.timeoutSeconds = timeoutSeconds;
-        this.summaryEnabled = summaryEnabled;
-        this.summaryModels = Set.copyOf(summaryModels == null ? Set.of() : summaryModels);
-        this.summaryLevel = switch (summaryLevel == null ? "" : summaryLevel.toLowerCase(Locale.ROOT)) {
-            case "concise", "detailed" -> summaryLevel.toLowerCase(Locale.ROOT);
-            default -> "auto";
-        };
-    }
-    @Override public HttpRequest buildRequest(String baseUrl,String key,String model,int max,List<Message> messages,boolean thinking)throws Exception{return buildRequest(baseUrl,key,model,messages,new ApiRequestOptions(.7,1,max,timeoutSeconds,0,false,thinking,4096,"medium"));}
+    public OpenAIResponsesAdapter(int timeoutSeconds) {}
     @Override public HttpRequest buildRequest(String baseUrl,String key,String model,List<Message> messages,ApiRequestOptions o){
         String endpoint=baseUrl.endsWith("/v1")||baseUrl.endsWith("/v1/")?baseUrl.replaceAll("/$","")+"/responses":baseUrl.replaceAll("/$","")+"/v1/responses";
         JsonArray a = new JsonArray();
@@ -45,9 +30,8 @@ public class OpenAIResponsesAdapter implements ApiAdapter {
             item.addProperty("content", message.content());
             a.add(item);
         }
-        JsonObject b=new JsonObject();b.addProperty("model",model);b.add("input",a);b.addProperty("max_output_tokens",o.maxTokens());b.addProperty("stream",o.streaming());
-        if(o.parameters()!=null) { b.remove("max_output_tokens"); NativeParameters.merge(b,o.parameters()); }
-        else if(o.thinkingEnabled()) {JsonObject r=new JsonObject();r.addProperty("effort",o.reasoningEffort());if(summaryEnabled)r.addProperty("summary",summaryLevel);b.add("reasoning",r);}
+        JsonObject b=new JsonObject();b.addProperty("model",model);b.add("input",a);b.addProperty("stream",o.streaming());
+        NativeParameters.merge(b, o.parameters());
         return authenticated(HttpRequest.newBuilder().uri(URI.create(endpoint)), key).header("Content-Type","application/json").timeout(Duration.ofSeconds(o.timeoutSeconds())).POST(HttpRequest.BodyPublishers.ofString(b.toString())).build();
     }
     private static HttpRequest.Builder authenticated(HttpRequest.Builder builder,String key) {

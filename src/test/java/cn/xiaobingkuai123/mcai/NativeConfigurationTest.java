@@ -63,8 +63,8 @@ class NativeConfigurationTest {
     @Test void arbitraryModelsAndNativeParametersArePreservedAcrossAllProtocols() throws Exception {
         for(ApiAdapter adapter:List.of(new OpenAIAdapter(10),new DeepSeekAdapter(10),new OpenAIResponsesAdapter(10),new AnthropicAdapter(10),new GeminiAdapter(10))) {
             String json=adapter instanceof GeminiAdapter?"{\"generationConfig\":{\"thinkingConfig\":{\"thinkingBudget\":99999,\"includeThoughts\":false},\"maxOutputTokens\":100}}":"{\"max_tokens\":100,\"thinking\":{\"type\":\"disabled\"},\"reasoning_effort\":\"medium\"}";
-            var options=new ApiRequestOptions(.7,1,100,10,0,false,false,0,null,null,false,"none",false,json);
-            var request=adapter.buildRequest("https://example.test/proxy","","unknown-admin-model",List.of(new ApiAdapter.Message("user","hello")),options);
+            var options=cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("gemini", 100, 10, 0, false, false, 0, null, null, false, "none", false, json);
+            var request=adapter.buildRequest("https://example.test/proxy", "", "unknown-admin-model", List.of(new ApiAdapter.Message("user","hello")), options);
             assertTrue(request.headers().firstValue("Authorization").isEmpty());
             assertTrue(request.headers().firstValue("x-api-key").isEmpty());
             assertTrue(request.headers().firstValue("x-goog-api-key").isEmpty());

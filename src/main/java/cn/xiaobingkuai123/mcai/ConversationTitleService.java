@@ -25,6 +25,9 @@ final class ConversationTitleService implements AutoCloseable {
         Settings(Mode mode,int maxLength,int maxTokens,Target target,String parameters){this(mode,maxLength,maxTokens,target,parameters,java.util.Map.of());}
         Settings(Mode mode,int maxLength,int maxTokens,Target target){this(mode,maxLength,maxTokens,target,null);}
         static Settings read(ConfigurationSection config) {
+            return read(config, null);
+        }
+        static Settings read(ConfigurationSection config, java.util.Map<String, RuntimeConfiguration.Connection> connections) {
             Mode mode = switch (config.getString(TITLE_PATH + "mode", "same-model").strip().toLowerCase(Locale.ROOT)) {
                 case "connection" -> Mode.CONNECTION;
                 case "same-model" -> Mode.SAME_MODEL;
@@ -34,18 +37,10 @@ final class ConversationTitleService implements AutoCloseable {
             Target deepSeek = null;
             if (mode == Mode.CONNECTION) {
                 String id=RuntimeConfiguration.text(config,TITLE_PATH+"adapter");
-                var section=RuntimeConfiguration.section(config,"ai.adapters."+id);
-                String protocol=RuntimeConfiguration.text(section,"api-type");
-                var adapter=switch(protocol) {
-                    case "chat" -> "deepseek".equals(RuntimeConfiguration.provider(id,section.getString("provider")))?new DeepSeekAdapter(15):new cn.xiaobingkuai123.mcai.adapter.OpenAIAdapter(15);
-                    case "responses" -> new cn.xiaobingkuai123.mcai.adapter.OpenAIResponsesAdapter(15);
-                    case "messages" -> new cn.xiaobingkuai123.mcai.adapter.AnthropicAdapter(15,section.getString("api-version","2023-06-01"));
-                    case "generate-content" -> new cn.xiaobingkuai123.mcai.adapter.GeminiAdapter(15);
-                    default -> throw RuntimeConfiguration.error("config.yml:"+TITLE_PATH+"adapter","unsupported protocol");
-                };
-                var headers=new java.util.LinkedHashMap<String,String>();var headerSection=section.getConfigurationSection("headers");
-                if(headerSection!=null)for(String name:headerSection.getKeys(false))headers.put(name,headerSection.getString(name));
-                var connection=new RuntimeConfiguration.Connection(id,RuntimeConfiguration.provider(id,section.getString("provider")),protocol,section.getString("api-key",""),RuntimeConfiguration.text(section,"base-url"),section.getString("api-version","2023-06-01"),java.util.Map.copyOf(headers),section.getString("authentication","default"));
+                var connection = connections == null ? RuntimeConfiguration.readConnection(id,
+                        RuntimeConfiguration.section(config, "ai.adapters." + id)) : connections.get(id);
+                if (connection == null) throw RuntimeConfiguration.error("config.yml:" + TITLE_PATH + "adapter", "unknown connection");
+                var adapter = McAI.createAdapter(connection, 15);
                 deepSeek=new Target(id,adapter,connection.base(),connection.key(),RuntimeConfiguration.text(config,TITLE_PATH+"model"),connection);
             }
             var overrides=new java.util.LinkedHashMap<String,String>();
@@ -123,6 +118,7 @@ final class ConversationTitleService implements AutoCloseable {
     private final ExecutorService worker = Executors.newVirtualThreadPerTaskExecutor();
     private final ConcurrentHashMap<Long, Claim> pending = new ConcurrentHashMap<>();
     private boolean closed;
+    private final java.util.Set<AutoCloseable> resources = ConcurrentHashMap.newKeySet();
 
     ConversationTitleService(ConversationRepository sessions, Supplier<HttpClient> http, Logger logger) {
         this.sessions = sessions;
@@ -153,15 +149,36 @@ final class ConversationTitleService implements AutoCloseable {
         generate(claim,settings,current,question,answer,nativeTitleRequested,nativeTitle,nativeTitleRequested?null:http.get());
     }
     synchronized void generate(Claim claim, Settings settings, Target current, String question, String answer,
+            boolean nativeTitleRequested, String nativeTitle, RuntimeConfiguration generation) {
+        var lease = generation.retain();
+        try {
+            generateOwned(claim, settings, current, question, answer, nativeTitleRequested, nativeTitle, generation.http, lease);
+        } catch (RuntimeException failure) {
+            lease.close();
+            finish(claim, "");
+            throw failure;
+        }
+    }
+    synchronized void generate(Claim claim, Settings settings, Target current, String question, String answer,
             boolean nativeTitleRequested,String nativeTitle,HttpClient acceptedClient) {
-        if (!settings.enabled() || claim == null || closed || !claim.equals(pending.get(claim.id()))) return;
+        generateOwned(claim, settings, current, question, answer, nativeTitleRequested, nativeTitle, acceptedClient, () -> {});
+    }
+    private void generateOwned(Claim claim, Settings settings, Target current, String question, String answer,
+            boolean nativeTitleRequested, String nativeTitle, HttpClient acceptedClient, AutoCloseable lease) {
+        if (!settings.enabled() || claim == null || closed || !claim.equals(pending.get(claim.id()))) {
+            release(lease);
+            return;
+        }
         if (nativeTitleRequested) {
+            release(lease);
             finish(claim, normalize(nativeTitle, settings.maxLength()));
             return;
         }
         Target target = settings.target(current);
         int maxLength = settings.maxLength();
         int maxTokens = settings.maxTokens();
+        resources.add(lease);
+        try {
         worker.submit(() -> {
             String title = "";
             try {
@@ -181,8 +198,7 @@ final class ConversationTitleService implements AutoCloseable {
                         AI 回答：
                         %s
                         """.formatted(question, answer);
-                var options = new ApiRequestOptions(.2, 1, Math.max(1,maxTokens), 15,
-                        0, false, false, 0, null, null, false, "none",false,settings.parametersFor(target.adapter().protocolId(),target.connection()!=null?target.connection().provider():target.provider()));
+                var options = ApiRequestOptions.nativeRequest(15, 0, false, false, null, false,settings.parametersFor(target.adapter().protocolId(),target.connection()!=null?target.connection().provider():target.provider()));
                 var messages = List.of(new ApiAdapter.Message("user", prompt));
                 if ("messages".equals(target.adapter().protocolId())) {
                     messages = List.of(new ApiAdapter.Message("system", "你是一个对话标题生成器，只输出标题。"), messages.getFirst());
@@ -198,9 +214,21 @@ final class ConversationTitleService implements AutoCloseable {
             } catch (Exception e) {
                 logger.fine("Title request failed: " + e.getClass().getSimpleName());
             } finally {
+                resources.remove(lease);
+                release(lease);
                 finish(claim, title);
             }
         });
+        } catch (RuntimeException failure) {
+            resources.remove(lease);
+            release(lease);
+            finish(claim, "");
+            throw failure;
+        }
+    }
+
+    private static void release(AutoCloseable lease) {
+        try { lease.close(); } catch (Exception impossible) { throw new IllegalStateException(impossible); }
     }
 
     synchronized void finish(Claim claim, String title) {
@@ -226,6 +254,8 @@ final class ConversationTitleService implements AutoCloseable {
     @Override public synchronized void close() {
         closed = true;
         worker.shutdownNow();
+        resources.forEach(ConversationTitleService::release);
+        resources.clear();
         pending.values().forEach(claim -> store(claim, ""));
         pending.clear();
     }

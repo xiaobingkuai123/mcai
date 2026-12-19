@@ -75,20 +75,15 @@ class PublicAiManagerTest {
     }
     @Test void publicThinkingDisplayUsesProviderSpecificEvents() {
         var openai = profile(new cn.xiaobingkuai123.mcai.adapter.OpenAIResponsesAdapter(30), true, "allowed");
-        var deepseek = new ChatManager.ApiRequestProfile("deepseek", new cn.xiaobingkuai123.mcai.adapter.DeepSeekAdapter(30),
-                "key", "https://example.test", "m", 8192, "system", true, "effort", 4096, "high", .7, 1.0, 30, 0, true, false, false, "reasoning");
-        var gemini = new ChatManager.ApiRequestProfile("gemini", new cn.xiaobingkuai123.mcai.adapter.GeminiAdapter(30),
-                "key", "https://example.test", "m", 8192, "system", true, "budget", 4096, "4096", .7, 1.0, 30, 0, true, false, true, "summary");
+        var deepseek = new ChatManager.ApiRequestProfile("deepseek", new cn.xiaobingkuai123.mcai.adapter.DeepSeekAdapter(30), "key", "https://example.test", "m", "system", true, 30, 0, true, false, false, "reasoning", "{}", null);
+        var gemini = new ChatManager.ApiRequestProfile("gemini", new cn.xiaobingkuai123.mcai.adapter.GeminiAdapter(30), "key", "https://example.test", "m", "system", true, 30, 0, true, false, true, "summary", "{}", null);
         assertTrue(PublicAiManager.thinkingEventAllowed(openai, AiStreamClient.EventType.OPENAI_REASONING_SUMMARY));
         assertFalse(PublicAiManager.thinkingEventAllowed(openai, AiStreamClient.EventType.DEEPSEEK_REASONING));
         assertTrue(PublicAiManager.thinkingEventAllowed(deepseek, AiStreamClient.EventType.DEEPSEEK_REASONING));
         assertTrue(PublicAiManager.thinkingEventAllowed(gemini, AiStreamClient.EventType.GEMINI_THOUGHT_SUMMARY));
     }
     private static ChatManager.ApiRequestProfile profile(cn.xiaobingkuai123.mcai.adapter.ApiAdapter adapter, boolean thinking, String model) {
-        return new ChatManager.ApiRequestProfile("openai", adapter, "key", "https://example.test", model, 8192,
-                "system", thinking, "effort", thinking ? 4096 : 0, "high", .7, 1.0, 30, 0, true, false,
-                thinking && adapter instanceof cn.xiaobingkuai123.mcai.adapter.OpenAIResponsesAdapter,
-                thinking && adapter instanceof cn.xiaobingkuai123.mcai.adapter.OpenAIResponsesAdapter ? "summary" : "none");
+        return new ChatManager.ApiRequestProfile("openai", adapter, "key", "https://example.test", model, "system", thinking, 30, 0, true, false, thinking && adapter instanceof cn.xiaobingkuai123.mcai.adapter.OpenAIResponsesAdapter, thinking && adapter instanceof cn.xiaobingkuai123.mcai.adapter.OpenAIResponsesAdapter ? "summary" : "none", "{}", null);
     }
     @Test void consoleContextUsesLanguageNameAndNeverNeedsPlayerOrPapi() throws Exception {
         for (String language : List.of("zh_CN", "en_US")) {

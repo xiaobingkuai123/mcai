@@ -12,7 +12,6 @@ import java.util.concurrent.*;
 import java.util.function.Consumer;
 
 final class SessionMenus {
-    private static final int[] SLOTS = {10,11,12,13,14,15,16,19,20,21,22,23,24,25,28,29,30,31,32,33,34,37,38,39,40,41,42,43};
     private final McAI plugin;
     private final Player player;
     private final UUID playerId;
@@ -27,11 +26,11 @@ final class SessionMenus {
         this.owner = owner;
     }
 
-    private record Button(int slot, Material material, String label, List<String> lore, Runnable action, String id) {
-        Button(int slot,Material material,String label,List<String> lore,Runnable action){this(slot,material,label,lore,action,"session-entry");}
+    private record Button( Material material, String label, List<String> lore, Runnable action, String id) {
+        Button(Material material,String label,List<String> lore,Runnable action){this(material,label,lore,action,"session-entry");}
     }
-    private Button button(int slot, Material material, String key, Runnable action) {
-        return new Button(slot, material, text(key), List.of(), action,switch(key){case "gui-session-prev"->"previous";case "gui-session-next"->"next";case "gui-session-back"->"back";default->key;});
+    private Button button( Material material, String key, Runnable action) {
+        return new Button( material, text(key), List.of(), action,switch(key){case "gui-session-prev"->"previous";case "gui-session-next"->"next";case "gui-session-back"->"back";default->key;});
     }
     private String text(String key, String... values) { return plugin.languages().get(player, key, values); }
     private boolean allowed() {
@@ -48,14 +47,14 @@ final class SessionMenus {
     }
     private enum View { OTHER, LIST, DETAIL, MESSAGES, SERVER, DELETE_CONFIRM, CLEAR_CONFIRM, MESSAGE_PART, BOOK_VOLUMES }
 
-    private void show(String title, int size, String content, List<Button> buttons) {
-        show(View.OTHER, title, size, content, buttons);
+    private void show(String title, String content, List<Button> buttons) {
+        show(View.OTHER, title, content, buttons);
     }
 
-    private void show(View view, String title, int size, String content, List<Button> buttons) {
-        show(view,title,size,content,buttons,0,1);
+    private void show(View view, String title, String content, List<Button> buttons) {
+        show(view,title,content,buttons,0,1);
     }
-    private void show(View view, String title, int size, String content, List<Button> buttons,int page,int pages) {
+    private void show(View view, String title, String content, List<Button> buttons,int page,int pages) {
         if (!allowed()) return;
         long configurationVersion=plugin.runtime.version;
         Object token = new Object();
@@ -99,6 +98,7 @@ final class SessionMenus {
                         player.sendMessage(text("gui-session-limit-reached", "limit", String.valueOf(limit.limit())));
                     } else if (cause instanceof NoSuchElementException) {
                         player.sendMessage(text("session-command-not-found"));
+                        return;
                     } else {
                         player.sendMessage(text("gui-session-load-failed"));
                     }
@@ -110,10 +110,10 @@ final class SessionMenus {
 
     void server() {
         if (!player.hasPermission("mcai.admin")) return;
-        show(View.SERVER,text("gui-session-server-management"), 27, "", List.of(
-                button(11, Material.BOOK, "gui-session-public-ai", () -> new SessionMenus(plugin, player, ConversationOwner.publicAi()).list(0)),
-                button(15, Material.WRITABLE_BOOK, "gui-session-console", () -> new SessionMenus(plugin, player, ConversationOwner.console()).list(0)),
-                button(22, Material.ARROW, "gui-session-back", this::main)));
+        show(View.SERVER,text("gui-session-server-management"), "", List.of(
+                button(Material.BOOK, "gui-session-public-ai", () -> new SessionMenus(plugin, player, ConversationOwner.publicAi()).list(0)),
+                button(Material.WRITABLE_BOOK, "gui-session-console", () -> new SessionMenus(plugin, player, ConversationOwner.console()).list(0)),
+                button(Material.ARROW, "gui-session-back", this::main)));
     }
 
     void list(int page) {
@@ -129,16 +129,16 @@ final class SessionMenus {
             for (int i = 0; i < view.rows().size(); i++) {
                 ConversationRef ref = view.rows().get(i);
                 List<String> info = info(ref, ref.id() == view.active());
-                buttons.add(new Button(SLOTS[i%SLOTS.length], Material.BOOK, label(ref) + (bedrock ? "\n" + String.join("\n", summary(ref)) : ""),
+                buttons.add(new Button(Material.BOOK, label(ref) + (bedrock ? "\n" + String.join("\n", summary(ref)) : ""),
                         info, () -> detail(ref.id(), page)));
             }
-            if (page > 0) buttons.add(button(45, Material.ARROW, "gui-session-prev", () -> list(page - 1)));
-            buttons.add(button(49, Material.ARROW, "gui-session-back", owner.type() == ConversationOwner.Type.PLAYER ? this::main : this::server));
-            buttons.add(button(50, Material.WRITABLE_BOOK, "gui-new-session-btn", this::create));
-            if (owner.type() != ConversationOwner.Type.PLAYER) buttons.add(button(48, Material.BARRIER, "gui-session-clear-all", this::confirmClear));
-            if (((long)page + 1) * size < view.count()) buttons.add(button(53, Material.ARROW, "gui-session-next", () -> list(page + 1)));
+            if (page > 0) buttons.add(button(Material.ARROW, "gui-session-prev", () -> list(page - 1)));
+            buttons.add(button(Material.ARROW, "gui-session-back", owner.type() == ConversationOwner.Type.PLAYER ? this::main : this::server));
+            buttons.add(button(Material.WRITABLE_BOOK, "gui-new-session-btn", this::create));
+            if (owner.type() != ConversationOwner.Type.PLAYER) buttons.add(button(Material.BARRIER, "gui-session-clear-all", this::confirmClear));
+            if (((long)page + 1) * size < view.count()) buttons.add(button(Material.ARROW, "gui-session-next", () -> list(page + 1)));
             String title = text("gui-session-list-title") + " " + (page + 1);
-            show(View.LIST, title, 54, view.rows().isEmpty() ? text("gui-session-empty") : "", buttons,page,Math.max(1,Math.ceilDiv(view.count(),size)));
+            show(View.LIST, title, view.rows().isEmpty() ? text("gui-session-empty") : "", buttons,page,Math.max(1,Math.ceilDiv(view.count(),size)));
             plugin.sounds().play(player, "session-open");
         });
     }
@@ -185,19 +185,26 @@ final class SessionMenus {
         return lines;
     }
 
+    private List<String> detailInfo(ConversationRef ref) {
+        var lines = new ArrayList<>(info(ref, false));
+        lines.add(text("session-internal-id", "id", Long.toString(ref.id())));
+        return lines;
+    }
+
     private void detail(long id, int page) {
-        result(plugin.sessions.getConversation(owner, id), ref -> show(View.DETAIL, text("gui-session-detail-title"), 27,
-                label(ref) + "\n" + String.join("\n", info(ref, false)), List.of(
-                        new Button(4, Material.BOOK, label(ref), info(ref, false), null, "information"),
-                        button(11, Material.GREEN_WOOL, "gui-session-continue", () -> change(id, false, false)),
-                        button(13, Material.BOOK, "gui-session-view", () -> messages(id, page, 0)),
-                        button(14, Material.NAME_TAG, "gui-session-rename", () -> renameInput(id, page)),
-                        button(15, Material.BARRIER, "gui-session-delete", () -> confirm("gui-session-delete-confirm", () -> change(id, true, false), () -> detail(id, page))),
-                        button(22, Material.ARROW, "gui-session-back", () -> list(page)))));
+        result(plugin.sessions.getConversation(owner, id), ref -> show(View.DETAIL, text("gui-session-detail-title"),
+                label(ref) + "\n" + text("session-internal-id", "id", Long.toString(ref.id())) + "\n" + String.join("\n", info(ref, false)), List.of(
+                        new Button(Material.BOOK, label(ref), detailInfo(ref), null, "information"),
+                        button(Material.GREEN_WOOL, "gui-session-continue", () -> change(id, false, false)),
+                        button(Material.BOOK, "gui-session-view", () -> messages(id, page, 0)),
+                        button(Material.NAME_TAG, "gui-session-rename", () -> renameInput(id, page)),
+                        button(Material.BARRIER, "gui-session-delete", () -> confirm("gui-session-delete-confirm", () -> change(id, true, false), () -> detail(id, page))),
+                        button(Material.ARROW, "gui-session-back", () -> list(page)))));
     }
     private void messages(long id, int listPage, int page) {
         if(!operationAllowed("view"))return;
         result(plugin.sessions.loadMessages(owner, id), rows -> {
+            if (!operationAllowed("view")) return;
             int size = pageSize("sessions-messages",6);
             var buttons = new ArrayList<Button>();
             var previews = new ArrayList<String>();
@@ -211,13 +218,13 @@ final class SessionMenus {
                 String role = text(user ? "gui-session-user" : "gui-session-assistant");
                 String preview = PublicAiManager.splitCodePoints(row.content().replaceAll("\\s+", " "), 60).stream().findFirst().orElse("");
                 previews.add(role + " · " + preview);
-                buttons.add(new Button(SLOTS[(i - page * size)%SLOTS.length], user ? Material.PAPER : Material.WRITABLE_BOOK, role,
+                buttons.add(new Button(user ? Material.PAPER : Material.WRITABLE_BOOK, role,
                         List.of(preview), () -> openMessage(id, listPage, page, role, row.content()),user?"user-message":"assistant-message"));
             }
-            if (page > 0) buttons.add(button(45, Material.ARROW, "gui-session-prev", () -> messages(id, listPage, page - 1)));
-            buttons.add(button(49, Material.ARROW, "gui-session-back", () -> detail(id, listPage)));
-            if (((long)page + 1) * size < rows.size()) buttons.add(button(53, Material.ARROW, "gui-session-next", () -> messages(id, listPage, page + 1)));
-            show(View.MESSAGES, text("gui-session-view-title") + " " + (page + 1), 54, String.join("\n", previews), buttons,page,Math.max(1,Math.ceilDiv(rows.size(),size)));
+            if (page > 0) buttons.add(button(Material.ARROW, "gui-session-prev", () -> messages(id, listPage, page - 1)));
+            buttons.add(button(Material.ARROW, "gui-session-back", () -> detail(id, listPage)));
+            if (((long)page + 1) * size < rows.size()) buttons.add(button(Material.ARROW, "gui-session-next", () -> messages(id, listPage, page + 1)));
+            show(View.MESSAGES, text("gui-session-view-title") + " " + (page + 1), String.join("\n", previews), buttons,page,Math.max(1,Math.ceilDiv(rows.size(),size)));
         });
     }
     private void openMessage(long id, int listPage, int page, String role, String content) {
@@ -234,25 +241,25 @@ final class SessionMenus {
 
     private void messageForm(long id, int listPage, int page, String role, List<String> parts, int part) {
         var buttons = new ArrayList<Button>();
-        if (part > 0) buttons.add(button(18, Material.ARROW, "gui-session-prev",
+        if (part > 0) buttons.add(button(Material.ARROW, "gui-session-prev",
                 () -> messageForm(id, listPage, page, role, parts, part - 1)));
-        buttons.add(button(22, Material.ARROW, "gui-session-back", () -> messages(id, listPage, page)));
-        if (part + 1 < parts.size()) buttons.add(button(26, Material.ARROW, "gui-session-next",
+        buttons.add(button(Material.ARROW, "gui-session-back", () -> messages(id, listPage, page)));
+        if (part + 1 < parts.size()) buttons.add(button(Material.ARROW, "gui-session-next",
                 () -> messageForm(id, listPage, page, role, parts, part + 1)));
-        show(View.MESSAGE_PART, role, 27, parts.get(part), buttons,part,parts.size());
+        show(View.MESSAGE_PART, role, parts.get(part), buttons,part,parts.size());
     }
 
     private void bookVolumes(long id, int listPage, int page, String role, List<String> pages, int volume) {
         var buttons = new ArrayList<Button>();
         int first = volume * 100;
-        buttons.add(new Button(13, Material.WRITTEN_BOOK, role + " " + (volume + 1), List.of(),
+        buttons.add(new Button(Material.WRITTEN_BOOK, role + " " + (volume + 1), List.of(),
                 () -> openBook(role, pages.subList(first, Math.min(first + 100, pages.size())))));
-        if (volume > 0) buttons.add(button(18, Material.ARROW, "gui-session-prev",
+        if (volume > 0) buttons.add(button(Material.ARROW, "gui-session-prev",
                 () -> bookVolumes(id, listPage, page, role, pages, volume - 1)));
-        buttons.add(button(22, Material.ARROW, "gui-session-back", () -> messages(id, listPage, page)));
-        if (first + 100 < pages.size()) buttons.add(button(26, Material.ARROW, "gui-session-next",
+        buttons.add(button(Material.ARROW, "gui-session-back", () -> messages(id, listPage, page)));
+        if (first + 100 < pages.size()) buttons.add(button(Material.ARROW, "gui-session-next",
                 () -> bookVolumes(id, listPage, page, role, pages, volume + 1)));
-        show(View.BOOK_VOLUMES, role, 27, "", buttons,volume,Math.max(1,Math.ceilDiv(pages.size(),100)));
+        show(View.BOOK_VOLUMES, role, "", buttons,volume,Math.max(1,Math.ceilDiv(pages.size(),100)));
     }
 
     private void openBook(String role, List<String> pages) {
@@ -277,6 +284,7 @@ final class SessionMenus {
         if (!allowed() || owner.type() != ConversationOwner.Type.PLAYER) return;
         if (args.length == 1) {
             player.sendMessage(text("session-command-help"));
+            if (player.hasPermission("mcai.admin")) player.sendMessage(text("help-session-internal-id"));
             list(0);
             return;
         }
@@ -294,28 +302,24 @@ final class SessionMenus {
             } else commandList((int) page);
             return;
         }
-        if (!COMMANDS.contains(action) || args.length < 3 || (!action.equals("rename") && args.length != 3)) {
-            player.sendMessage(text("session-command-invalid"));
-            return;
+        if (!List.of("open", "view", "rename", "delete").contains(action)) {
+            player.sendMessage(text("session-command-invalid")); return;
         }
-        long id = positive(args[2]);
-        if (id < 1) {
-            player.sendMessage(text("session-command-id-invalid"));
-            return;
-        }
-        if (action.equals("rename")) {
-            String name = String.join(" ", java.util.Arrays.copyOfRange(args, 3, args.length)).strip();
-            rename(id, name, null);
-        } else {
-            result(plugin.sessions.getConversation(owner, id), ref -> {
-                switch (action) {
-                    case "open" -> change(id, false, false, true);
-                    case "delete" -> confirm("gui-session-delete-confirm", () -> change(id, true, false, true), () -> list(0));
-                    case "view" -> messages(id, 0, 0);
-                    default -> throw new IllegalStateException("Unknown session action");
-                }
-            });
-        }
+        SessionLocator locator;
+        try { locator = SessionLocator.parse(args, 2, action.equals("rename")); }
+        catch (IllegalArgumentException invalid) { player.sendMessage(text("session-command-invalid")); return; }
+        if (!operationAllowed(action)) return;
+        result(locator.resolve(plugin.sessions, owner), ref -> {
+            if (!operationAllowed(action)) return;
+            long id = ref.id();
+            switch (action) {
+                case "rename" -> rename(id, String.join(" ", Arrays.copyOfRange(args, locator.nextArgument(), args.length)), null);
+                case "open" -> change(id, false, false, true);
+                case "delete" -> confirm("gui-session-delete-confirm", () -> change(id, true, false, true), () -> list(0));
+                case "view" -> messages(id, 0, 0);
+                default -> throw new IllegalStateException("Unknown session action");
+            }
+        });
     }
 
     private void renameInput(long id, int page) {
@@ -374,31 +378,25 @@ final class SessionMenus {
             player.sendMessage(text("session-command-page", "page", Integer.toString(page), "pages", Integer.toString(pages)));
             if (data.rows().isEmpty()) player.sendMessage(text("gui-session-empty"));
             ZoneId zone = displayZone();
-            for (ConversationRef ref : data.rows()) player.sendMessage(text("session-command-row", "id", Long.toString(ref.id()),
+            for (ConversationRef ref : data.rows()) player.sendMessage(text("session-command-row", "id", Integer.toString(ref.historyNo()),
                     "name", displayName(ref), "updated", SessionDisplay.timestamp(ref.updatedAt(), zone)));
         });
     }
 
     List<String> completeCommand(String[] args) {
         if (!allowed() || owner.type() != ConversationOwner.Type.PLAYER) return List.of();
-        if (args.length == 2) return matching(COMMANDS, args[1]);
-        if (args.length != 3) return List.of();
+        if (args.length == 2) return matching(COMMANDS.stream()
+                .filter(action -> action.equals("list") || plugin.economyManager.sessionAllowed(player, action)).toList(), args[1]);
         String action = args[1].toLowerCase(Locale.ROOT);
-        try {
-            if (action.equals("list")) {
-                int pages = pageCount(plugin.sessions.countConversations(owner).get(100, java.util.concurrent.TimeUnit.MILLISECONDS));
-                return matching(java.util.stream.IntStream.rangeClosed(1, pages).mapToObj(Integer::toString).toList(), args[2]);
-            }
-            if (List.of("open", "rename", "delete", "view").contains(action)) {
-                var rows = plugin.sessions.listConversations(owner, 0, Integer.MAX_VALUE).get(100, java.util.concurrent.TimeUnit.MILLISECONDS);
-                return matching(rows.stream().map(ref -> Long.toString(ref.id())).toList(), args[2]);
-            }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException unavailable) {
-            return List.of();
-        }
-        return List.of();
+        if (!List.of("open", "rename", "delete", "view").contains(action)
+                || !plugin.economyManager.sessionAllowed(player, action)) return List.of();
+        boolean internal = args.length == 4 && args[2].equals("--id");
+        if (args.length != 3 && !internal) return List.of();
+        var choices = new ArrayList<String>();
+        for (var ref : plugin.sessions.completionCandidates(owner))
+            choices.add(internal ? Long.toString(ref.id()) : (args[2].startsWith("#") ? "#" : "") + ref.historyNo());
+        if (!internal && player.hasPermission("mcai.admin")) choices.add("--id");
+        return matching(choices, args[args.length - 1]);
     }
 
     private static int pageCount(int count) { return Math.max(1, Math.ceilDiv(count, COMMAND_PAGE_SIZE)); }
@@ -408,20 +406,24 @@ final class SessionMenus {
         return choices.stream().filter(choice -> choice.startsWith(normalized)).toList();
     }
 
-    private static long positive(String value) {
-        try { return Long.parseLong(value); }
-        catch (NumberFormatException invalid) { return -1; }
-    }
+    private static long positive(String value) { return SessionLocator.positive(value); }
     void confirmClear() { confirm("gui-session-clear-all-confirm", () -> change(null, false, true), () -> list(0)); }
     private void confirm(String key, Runnable action, Runnable back) {
-        show(key.equals("gui-session-delete-confirm")?View.DELETE_CONFIRM:View.CLEAR_CONFIRM,text(key), 27, text(key), List.of(button(11, Material.GREEN_WOOL, "clear-confirm-yes", action),
-                button(15, Material.RED_WOOL, "clear-confirm-no", back)));
+        show(key.equals("gui-session-delete-confirm")?View.DELETE_CONFIRM:View.CLEAR_CONFIRM,text(key), text(key), List.of(button(Material.GREEN_WOOL, "clear-confirm-yes", action),
+                button(Material.RED_WOOL, "clear-confirm-no", back)));
     }
     private void change(Long id, boolean delete, boolean clear) {
         change(id, delete, clear, false);
     }
 
     private void change(Long id, boolean delete, boolean clear, boolean fromCommand) {
+        if (id != null) {
+            if (!operationAllowed(delete ? "delete" : "open")) return;
+            result(plugin.sessions.getConversation(owner, id), ignored -> changeValidated(id, delete, clear, fromCommand));
+        } else changeValidated(null, delete, clear, fromCommand);
+    }
+
+    private void changeValidated(Long id, boolean delete, boolean clear, boolean fromCommand) {
         if (!operationAllowed(clear?"clear":delete?"delete":id==null?"new":"open")) return;
         var db = plugin.sessions;
         CompletableFuture<?> operation;
@@ -457,7 +459,8 @@ final class SessionMenus {
             if (!clear) {
                 plugin.sounds().play(player, delete ? "session-delete" : id == null ? "session-create" : "session-switch");
             }
-            if (id != null && !delete) player.sendMessage(text("session-command-opened"));
+            if (id != null && !delete && value instanceof ConversationRepository.Session current)
+                player.sendMessage(text("session-command-opened", "number", Integer.toString(current.ref().historyNo())));
             if (fromCommand) {
                 if (delete) player.closeInventory();
                 return;

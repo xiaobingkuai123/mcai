@@ -13,6 +13,16 @@
 
 Configuration is now split across five files. Configurable AI groups/options replace fixed private modes, native protocol parameters replace built-in model capability mappings, and player plans gain priority/inheritance and explicit access rules. Java/Bedrock menus are configurable. Reloads validate complete candidates and preserve accepted request settings. SQLite adds transactional round audits and endpoint-scoped opaque replay. This release also includes the native DeepSeek titles, streaming, build, and request fixes previously available on main after v1.0.3.
 
+## 本次 1.0.4 更新 / Updated 1.0.4 build
+
+- 已通过真实服务器测试，更新中英文插件、源码及 Javadoc 附件。
+- 完善配置重载、请求与标题任务的资源生命周期，并修复公共会话切换/禁用时的取消处理。
+- 普通会话命令使用本人展示编号（数字或 `#数字`）；需要稳定内部 ID 时，在数字前加 `--id`。旧脚本使用数据库 ID 时需更新，例如 `/ai session open --id 105`。
+- 新增 `/ai admin session view --id <ID> [page]` 跨范围只读审查，权限为 `mcai.admin.session.view`（默认 op）。
+- 改进菜单展示缓存、命令补全、所属范围校验与过期操作处理；保留现有数据库和会话编号。
+
+This build has passed real-server testing. It improves configuration/request resource lifetimes, public-session cancellation, menu presentation, and session addressing. Plain session numbers now select the caller's display number; scripts using internal IDs must add `--id`. Administrators can review sessions through `/ai admin session view --id <ID> [page]` without activating or modifying them.
+
 ## 下载 / Downloads
 
 - `mcai-1.0.4-paper-zh_CN.jar`：中文配置注释版本。
@@ -32,6 +42,6 @@ Choose one plugin JAR. Both include Chinese and English messages and rely on Pap
 
 停服并备份整个 `plugins/McAI/`，特别是 `sessions.db` 与 `dayuse.yml`。按 README 手动准备五份新格式配置并转移旧设置，再替换插件并启动。没有旧配置自动迁移；已有管理员文件不会被覆盖，非空目录缺少必需文件时会拒绝加载。保留数据库及积分数据。
 
-Stop the server and back up the entire plugin directory. Manually prepare all five current configuration files and transfer old settings following the README. There is no automatic old-schema migration. Preserve the database and point data. Test on a disposable server before production use; live server/client/provider acceptance is not established by local regression builds.
+Stop the server and back up the entire plugin directory. Manually prepare all five current configuration files and transfer old settings following the README. There is no automatic old-schema migration. Preserve the database and point data. This version has passed real-server testing.
 
 [README](https://github.com/xiaobingkuai123/mcai/blob/v1.0.4/README.md) · [Full comparison: v1.0.3...v1.0.4](https://github.com/xiaobingkuai123/mcai/compare/v1.0.3...v1.0.4)

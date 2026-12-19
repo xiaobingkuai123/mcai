@@ -2,7 +2,7 @@
 
 Private and public AI conversations for Minecraft Paper and Folia, with persistent SQLite sessions, Java inventory menus, and Floodgate Bedrock forms. Supports Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini GenerateContent protocols.
 
-[Download 1.0.4](https://github.com/xiaobingkuai123/mcai/releases/tag/v1.0.4) · [Changes since 1.0.3](https://github.com/xiaobingkuai123/mcai/compare/v1.0.3...v1.0.4) · [Implementation and acceptance notes](REFACTOR-STATUS.md)
+[Download 1.0.4](https://github.com/xiaobingkuai123/mcai/releases/tag/v1.0.4) · [Changes since 1.0.3](https://github.com/xiaobingkuai123/mcai/compare/v1.0.3...v1.0.4)
 
 ## What's new since the 1.0.3 release
 
@@ -36,7 +36,7 @@ The release provides:
 
 Install **one** plugin JAR. Both plugin variants contain Chinese and English player messages. Configuration template language is selected at build time; player language uses `language: auto` and `default-language` at runtime. Paper/Folia needs network access to download dependencies missing from its local cache.
 
-**需要自包含依赖版本时，请下载源码并运行编译脚本，选择 `bundled`，自行编译将 Gson 和 SQLite JDBC 打包进 JAR 的版本。** For a self-contained dependency build, download the source and run the build scripts with `bundled`; see [Build and validation](#build-and-validation).
+For a self-contained dependency build, download the source and run the build scripts with `bundled`; see [Build and validation](#build-and-validation).
 
 ## Installation and upgrade
 
@@ -100,7 +100,7 @@ Title modes are `none` (default), `same-model`, and `connection`. DeepSeek nativ
 
 Private streams use BossBar previews and optional buffered thinking text. Public deltas update previews and the completed answer is broadcast; `audience: asker` only restricts previews. Completion checks, incomplete-response handling, usage logs, stop/cancel/timeout, and refunds remain active.
 
-Reload validates a complete candidate before publishing it. Invalid candidates retain the previous configuration. Accepted requests keep their transport, model, parameters, quota/context policy, and output resources. Stale menus/inputs ask the player to refresh. Old resource generations are retained until shutdown, so repeated reloads retain resources until the plugin stops.
+Reload validates a complete candidate before publishing it. Invalid candidates retain the previous configuration. Accepted requests keep their transport, model, parameters, quota/context policy, and output resources. Stale menus/inputs ask the player to refresh. Retired resource generations are released after their active requests and background tasks finish.
 
 Java layouts center content rows and support up to six rows; decoration fills unused border slots. Styles cascade from defaults through category/menu/action/navigation/group/option/button overrides. `button-order` uses stable action IDs. Bedrock uses native single-column forms. Fixed content slots are unsupported.
 
@@ -128,11 +128,12 @@ Use `/ai` for the main menu and `/ai help` for current command help. For example
 /ai session
 /ai session list [page]
 /ai session new
-/ai session open <ID>
-/ai session rename <ID> <name>
-/ai session delete <ID>
-/ai session view <ID>
+/ai session open [--id] <number>
+/ai session rename [--id] <number> <name>
+/ai session delete [--id] <number>
+/ai session view [--id] <number>
 /ai session clear
+/ai admin session view --id <ID> [page]
 /ai buy [amount]
 /ai clear
 /ai public chat <message>
@@ -149,6 +150,7 @@ Use `/ai` for the main menu and `/ai help` for current command help. For example
 | `mcai.use` | Everyone | Plugin/private AI commands |
 | `mcai.public.use` | Everyone | Public AI, also subject to plan access |
 | `mcai.admin` | Operators | Administrative commands |
+| `mcai.admin.session.view` | Operators | Read-only review of any session by internal ID |
 | `mcai.group.vip` | Disabled | Match the example VIP plan |
 | `mcai.group.admin` | Operators | Match the example administrator plan |
 
@@ -183,7 +185,20 @@ mvn -B -ntp -Ppaper-libraries -Dmcai.config.directory=src/main/config/en_US clea
 
 `validate-variants.ps1` builds all four language/dependency combinations, runs the regression suite for each, and checks resource uniqueness, exact configuration contents, and dependency packaging. Generated logs and artifacts stay under `validation-artifacts/` locally.
 
-Tests and local HTTP fixtures verify protocol bodies, configuration, accounting, storage, reload behavior, and menu logic. They do not establish compatibility with every live provider model or actual Paper/Folia, Java/Bedrock, Vault, or Floodgate installations. See [acceptance boundaries](REFACTOR-STATUS.md#real-environment-boundaries) before deployment; Bash execution is not verified in the Windows build environment.
+This version has passed real-server testing. Automated regression tests also cover protocol bodies, configuration, accounting, storage, reload behavior, and menu logic.
+
+## Session numbers and read-only review
+
+`/ai session open 1`, `view 1`, `rename 1 <name>`, and `delete 1` address the current player's **display number**. `#1` means exactly the same thing. A missing display number never falls back to a database ID. `open` switches the active session; `view` only displays messages. The normal commands, including those executed by administrators, remain restricted to the caller's own sessions and the applicable session-operation permissions.
+
+For a stable reference, all players can use `/ai session open --id 105`, `view --id 105`, `rename --id 105 <name>`, or `delete --id 105`. Only this position of `--id` is supported. **Compatibility change:** older plain numeric arguments could mean database IDs; update scripts that depend on this behavior to use `--id` explicitly.
+
+Display numbers are unique within `(owner_type, owner_key)` and new sessions receive the smallest unused positive number. Existing numbers and database relationships are preserved. Global internal IDs keep SQLite AUTOINCREMENT semantics and are never reused. Confirmations, GUI actions, request tokens, title tasks, and chat context references retain internal IDs, so reuse of a display number cannot redirect an old action to a new session.
+
+Ordinary help and completion emphasize display numbers. Any player can use `--id` for their own sessions, subject to operation permissions. Completion hints may briefly be stale; execution checks ownership and permissions again.
+
+Administrators and the console can run `/ai admin session view --id 105 [page]`. Permission `mcai.admin.session.view` defaults to operators and is a child of `mcai.admin`; explicit denial is respected. This independent entry reviews player, Public AI, and console sessions by global internal ID. It prints scope, available online player name plus UUID, display number, internal ID, title, timestamps, provider/model/title status and messages (eight records per page). Offline players retain their UUID without an offline profile lookup. This text view has no write actions and never creates or activates a session or loads chat context. It does not grant cross-owner editing or deletion.
+
 
 ## License
 

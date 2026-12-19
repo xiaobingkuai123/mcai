@@ -244,11 +244,18 @@ public final class ConversationRepository implements AutoCloseable {
         if (count(db, owner) >= limit) throw new SessionLimitException(limit);
         String type = owner.type().name();
         String key = owner.key();
-        update(db, "INSERT OR IGNORE INTO owner_counters(owner_type, owner_key) VALUES(?,?)", type, key);
-        long number = one(db, "SELECT next_history_no FROM owner_counters WHERE owner_type=? AND owner_key=?",
-                rs -> rs.getLong(1), type, key);
+        // Allocate the first gap within the same write transaction as insertion.
+        long number = 1;
+        try (PreparedStatement statement = prepare(db,
+                "SELECT history_no FROM conversations WHERE owner_type=? AND owner_key=? ORDER BY history_no",
+                type, key); ResultSet rows = statement.executeQuery()) {
+            while (rows.next()) {
+                long occupied = rows.getLong(1);
+                if (occupied > number) break;
+                if (occupied == number) number++;
+            }
+        }
         if (number > Integer.MAX_VALUE) throw new IllegalStateException("History numbers exhausted");
-        update(db, "UPDATE owner_counters SET next_history_no=next_history_no+1 WHERE owner_type=? AND owner_key=?", type, key);
         long now = System.currentTimeMillis();
         long id = one(db, """
                 INSERT INTO conversations(owner_type, owner_key, history_no, created_at, updated_at)
@@ -301,6 +308,71 @@ public final class ConversationRepository implements AutoCloseable {
 
     public CompletableFuture<ConversationRef> getConversation(ConversationOwner owner, long id) {
         return submit(db -> require(db, owner, id));
+    }
+
+    public CompletableFuture<ConversationRef> getConversationByHistoryNo(ConversationOwner owner, int number) {
+        return submit(db -> {
+            ConversationRef found = one(db, SELECT + " AND c.history_no=?", rs -> ref(owner, rs),
+                    owner.type().name(), owner.key(), number);
+            if (found == null) throw new NoSuchElementException("Session not found for owner");
+            return found;
+        });
+    }
+
+    /** Explicit global read boundary; never activates or creates a session. */
+    CompletableFuture<SessionReview> reviewConversation(long id, int page) {
+        if (id < 1 || page < 1) return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid review page"));
+        return submit(db -> {
+            ConversationOwner owner = one(db, "SELECT owner_type,owner_key FROM conversations WHERE id=?",
+                    rs -> new ConversationOwner(ConversationOwner.Type.valueOf(rs.getString(1)), rs.getString(2)), id);
+            if (owner == null) throw new NoSuchElementException("Session not found");
+            ConversationRef conversation = require(db, owner, id);
+            int count = one(db, "SELECT COUNT(*) FROM messages WHERE conversation_id=?", rs -> rs.getInt(1), id);
+            int pages = Math.max(1, Math.ceilDiv(count, 8));
+            if (page > pages) throw new IllegalArgumentException("Invalid review page");
+            List<ConversationHistory.Message> rows = all(db,
+                    "SELECT * FROM messages WHERE conversation_id=? ORDER BY sequence LIMIT 8 OFFSET ?", rs ->
+                    new ConversationHistory.Message(rs.getString("role"), rs.getString("content"), rs.getLong("created_at")),
+                    id, (long)(page - 1) * 8);
+            return new SessionReview(conversation, rows, page, pages);
+        });
+    }
+
+    record SessionReview(ConversationRef ref, List<ConversationHistory.Message> messages, int page, int pages) {}
+
+    private record CompletionSnapshot(List<ConversationRef> rows, long expires) {}
+    private final Map<String, CompletionSnapshot> completionSnapshots = new LinkedHashMap<>(16, .75f, true);
+    private final Set<String> completionPending = new HashSet<>();
+
+    /** Bounded, nonblocking hints only. Execution always resolves and authorizes again. */
+    List<ConversationRef> completionCandidates(ConversationOwner owner) {
+        return cachedCompletionCandidates(Objects.requireNonNull(owner));
+    }
+
+    List<ConversationRef> reviewCompletionCandidates() { return cachedCompletionCandidates(null); }
+
+    private List<ConversationRef> cachedCompletionCandidates(ConversationOwner owner) {
+        String key = owner == null ? "ADMIN_REVIEW" : owner.type() + ":" + owner.key();
+        synchronized (completionSnapshots) {
+            long now = System.nanoTime();
+            CompletionSnapshot cached = completionSnapshots.get(key);
+            if ((cached == null || cached.expires() < now) && completionPending.size() < 128 && completionPending.add(key)) {
+                CompletableFuture<List<ConversationRef>> query = owner == null
+                        ? submit(db -> all(db, "SELECT c.*, 0 AS rounds FROM conversations c ORDER BY c.id DESC LIMIT 100",
+                            rs -> ref(new ConversationOwner(ConversationOwner.Type.valueOf(rs.getString("owner_type")), rs.getString("owner_key")), rs)))
+                        : listConversations(owner, 0, 100);
+                query.whenComplete((rows, error) -> {
+                    synchronized (completionSnapshots) {
+                        completionPending.remove(key);
+                        if (error == null) {
+                            completionSnapshots.put(key, new CompletionSnapshot(rows, System.nanoTime() + TimeUnit.SECONDS.toNanos(2)));
+                            while (completionSnapshots.size() > 128) completionSnapshots.remove(completionSnapshots.keySet().iterator().next());
+                        }
+                    }
+                });
+            }
+            return cached == null ? List.of() : cached.rows();
+        }
     }
 
     private static List<ConversationHistory.Message> messages(Connection db, long id) throws SQLException {

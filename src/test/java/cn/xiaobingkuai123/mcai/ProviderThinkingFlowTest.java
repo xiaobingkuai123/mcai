@@ -30,8 +30,7 @@ class ProviderThinkingFlowTest {
                 + ",\"finish_reason\":" + (done ? "\"stop\"" : "null") + "}]}");
     }
     static ChatManager.ApiRequestProfile profile(ApiAdapter adapter) {
-        return new ChatManager.ApiRequestProfile("openai", adapter, "test-key", "http://localhost", "m", 8192,
-                "system", true, "effort", 2048, "high", .7, 1.0, 5, 0, true, false, true, "summary");
+        return new ChatManager.ApiRequestProfile("openai", adapter, "test-key", "http://localhost", "m", "system", true, 5, 0, true, false, true, "summary", "{}", null);
     }
     static ApiAdapter.AdapterResponse stream(ApiAdapter adapter, String data, Consumer<AiStreamClient.Delta> listener) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -62,9 +61,7 @@ class ProviderThinkingFlowTest {
         String thinkingTitle, answerTitle;
         PublicFlow(ApiAdapter adapter) { this(adapter, "summary"); }
         PublicFlow(ApiAdapter adapter, String display) {
-            profile = "summary".equals(display) ? profile(adapter) : new ChatManager.ApiRequestProfile(
-                    "deepseek", adapter, "test-key", "http://localhost", "m", 8192,
-                    "system", true, "effort", 2048, "high", .7, 1.0, 5, 0, true, false, false, display);
+            profile = "summary".equals(display) ? profile(adapter) : new ChatManager.ApiRequestProfile("deepseek", adapter, "test-key", "http://localhost", "m", "system", true, 5, 0, true, false, false, display, "{}", null);
         }
         void accept(AiStreamClient.Delta delta) {
             events.add(delta);
@@ -79,12 +76,12 @@ class ProviderThinkingFlowTest {
         String title() { return ((TextComponent) ((BossBar) recipient.shown.iterator().next()).name()).content(); }
         void finish(ApiAdapter.AdapterResponse response) {
             bars.close(); scheduler.run(); assertTrue(recipient.shown.isEmpty());
-            PublicAiManager.deliverResult(scheduler, valid::get, null, null, response.content(), recipient.chat::add, answer -> answer);
+            PublicAiManager.deliverResult(scheduler, valid::get, null, null, response.content(), recipient.chat::add, (answer, recipient) -> recipient.sendMessage(answer));
             assertEquals(List.of(response.content()), recipient.chat);
         }
     }
     @Test void openAiOfficialSummaryReachesPublicBarAndPrivateOutputAndRawTextIsIgnored() throws Exception {
-        var adapter = new OpenAIResponsesAdapter(5, true, Set.of("m"), "auto");
+        var adapter = new OpenAIResponsesAdapter(5);
         var flow = new PublicFlow(adapter);
         var privatePlayer = new PlayerStreamOutputTest.Fixture();
         String data = event("{\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"r\",\"output_index\":0,\"summary_index\":0,\"delta\":\"summary\"}")
@@ -135,7 +132,7 @@ class ProviderThinkingFlowTest {
         var round = new ArrayList<ApiAdapter.Message>(); round.add(new ApiAdapter.Message("user", "q")); round.addAll(parsed.contentBlocks());
         history.addRound(round);
         var loaded = ConversationHistory.fromMessages(ConversationHistory.Mode.SLIDING, 5, history.persistedMessages());
-        JsonObject replay = JsonParser.parseString(BatchFixRegressionTest.body(adapter.buildRequest("http://localhost", "key", "gemini-2.5-flash", 8192, loaded.promptMessages(), true))).getAsJsonObject();
+        JsonObject replay = JsonParser.parseString(BatchFixRegressionTest.body(adapter.buildRequest("http://localhost", "key", "gemini-2.5-flash", loaded.promptMessages(), cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("gemini", 8192, 5, 0, false, true, 4096, "medium", null, true, "none", false, null)))).getAsJsonObject();
         JsonArray parts = replay.getAsJsonArray("contents").get(1).getAsJsonObject().getAsJsonArray("parts");
         assertEquals(6, parts.size()); assertEquals("OPAQUE-SECRET", parts.get(4).getAsJsonObject().get("thoughtSignature").getAsString());
         assertEquals("answer done", parsed.content());
@@ -171,12 +168,12 @@ class ProviderThinkingFlowTest {
             if (m.getName().equals("sendMessage")) { messages.add((String)a[0]); return null; }
             throw new AssertionError("Console delivery must not access player state: " + m.getName());
         });
-        PublicAiManager.deliverResult(scheduler, valid::get, console, "summary", "answer", broadcast::add, answer -> answer);
+        PublicAiManager.deliverResult(scheduler, valid::get, console, "summary", "answer", broadcast::add, (answer, recipient) -> recipient.sendMessage(answer));
         scheduler.run(); assertEquals(List.of("answer"), messages); assertEquals(List.of("summary", "answer"), broadcast);
-        PublicAiManager.deliverResult(scheduler, valid::get, console, null, "stale", broadcast::add, answer -> answer);
+        PublicAiManager.deliverResult(scheduler, valid::get, console, null, "stale", broadcast::add, (answer, recipient) -> recipient.sendMessage(answer));
         valid.set(false); scheduler.run(); assertEquals(List.of("answer"), messages);
         int before = broadcast.size();
-        PublicAiManager.deliverResult(scheduler, valid::get, console, null, "already stale", broadcast::add, answer -> answer);
+        PublicAiManager.deliverResult(scheduler, valid::get, console, null, "already stale", broadcast::add, (answer, recipient) -> recipient.sendMessage(answer));
         scheduler.run(); assertEquals(before, broadcast.size()); assertEquals(List.of("answer"), messages);
     }
 
@@ -210,7 +207,7 @@ class ProviderThinkingFlowTest {
         assertEquals("opaque+/=",response.contentBlocks().get(0).signature());
         assertTrue(deltas.stream().noneMatch(d->(d.content()+d.reasoning()).contains("opaque")));
         var messages=new ArrayList<ApiAdapter.Message>(); messages.add(new ApiAdapter.Message("user","q")); messages.addAll(response.contentBlocks());
-        var request=a.buildRequest("https://api.anthropic.com","key","claude-opus-5-5",messages,new ApiRequestOptions(.7,1,8192,5,0,false,false,2048,"low",null,false,"none"));
+        var request=a.buildRequest("https://api.anthropic.com", "key", "claude-opus-5-5", messages, cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 8192, 5, 0, false, false, 2048, "low", null, false, "none", false, null));
         var json=JsonParser.parseString(BatchFixRegressionTest.body(request)).getAsJsonObject();
         assertEquals("disabled",json.getAsJsonObject("thinking").get("type").getAsString()); assertFalse(json.getAsJsonObject("thinking").has("display"));
         assertEquals("opaque+/=",json.getAsJsonArray("messages").get(1).getAsJsonObject().getAsJsonArray("content").get(0).getAsJsonObject().get("signature").getAsString());

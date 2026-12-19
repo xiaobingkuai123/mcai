@@ -52,12 +52,8 @@ public interface ApiAdapter {
         public AdapterResponse(String content, String reasoning) { this(content, reasoning, null, null); }
         public AdapterResponse(String content, String reasoning, CacheUsage cacheUsage) { this(content, reasoning, cacheUsage, null); }
     }
-    HttpRequest buildRequest(String baseUrl, String apiKey, String model, int maxTokens,
-                             List<Message> messages, boolean isThinking) throws Exception;
-    default HttpRequest buildRequest(String baseUrl, String apiKey, String model,
-                                     List<Message> messages, ApiRequestOptions options) throws Exception {
-        return buildRequest(baseUrl, apiKey, model, options.maxTokens(), messages, options.thinkingEnabled());
-    }
+    HttpRequest buildRequest(String baseUrl, String apiKey, String model,
+                             List<Message> messages, ApiRequestOptions options) throws Exception;
     String protocolId();
     AdapterResponse parseResponse(String responseBody) throws Exception;
 }

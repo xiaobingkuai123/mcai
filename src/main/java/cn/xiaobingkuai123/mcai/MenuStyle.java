@@ -15,7 +15,12 @@ final class MenuStyle {
         if(!menu.equals(category))merge(gui,"menus."+menu,result);
         merge(gui,"buttons."+entry,result);
         boolean navigation=Set.of("previous","next","back","close").contains(entry);
-        if(navigation)merge(gui,"navigation."+entry,result);
+        if(navigation) {
+            // Menu content descriptions do not apply to navigation controls.
+            result.set("lore", gui.get("defaults.lore"));
+            merge(gui,"buttons."+entry,result);
+            merge(gui,"navigation."+entry,result);
+        }
         else if(menu.startsWith("options-")) {
             String group=menu.substring("options-".length());
             merge(gui,"groups."+group,result);

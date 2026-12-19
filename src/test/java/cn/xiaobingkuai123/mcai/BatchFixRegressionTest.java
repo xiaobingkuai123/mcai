@@ -74,7 +74,7 @@ class BatchFixRegressionTest {
         var loaded=ConversationHistory.fromMessages(ConversationHistory.Mode.SLIDING,5,history.persistedMessages());
         assertEquals(1,loaded.roundCount()); assertEquals(round,loaded.promptMessages());
         assertEquals("sig2",loaded.promptMessages().get(3).signature());
-        var request=new AnthropicAdapter(5).buildRequest("http://localhost","key","claude-sonnet-4",1000,loaded.promptMessages(),false);
+        var request=new AnthropicAdapter(5).buildRequest("http://localhost", "key", "claude-sonnet-4", loaded.promptMessages(), cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 1000, 5, 0, false, false, 4096, "medium", null, false, "none", false, null));
         assertTrue(body(request).contains("sig1")); assertTrue(body(request).contains("sig2")); assertTrue(body(request).contains("opaque"));
     }
     static String body(HttpRequest request) throws Exception {
@@ -122,7 +122,7 @@ class BatchFixRegressionTest {
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         server.createContext("/",e->{byte[] b=stream.getBytes(StandardCharsets.UTF_8);e.getResponseHeaders().set("Content-Type","text/event-stream");e.sendResponseHeaders(200,b.length);try(var out=e.getResponseBody()){out.write(b);}}); server.start();
         try(var client=HttpClient.newHttpClient()) {
-            var response=AiStreamClient.send(client,new OpenAIResponsesAdapter(5,true,Set.of("m"),"auto"),HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+server.getAddress().getPort()+"/v1/responses")).timeout(java.time.Duration.ofSeconds(5)).POST(HttpRequest.BodyPublishers.ofString("{}")).build(),deltas::add);
+            var response=AiStreamClient.send(client,new OpenAIResponsesAdapter(5),HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+server.getAddress().getPort()+"/v1/responses")).timeout(java.time.Duration.ofSeconds(5)).POST(HttpRequest.BodyPublishers.ofString("{}")).build(),deltas::add);
             assertEquals("onetwothree", response.reasoning()); assertEquals("answer", response.content());
             assertEquals(List.of("one","two","three"), deltas.stream().map(AiStreamClient.Delta::reasoning).filter(x->!x.isEmpty()).toList());
             assertEquals(List.of("answer"), deltas.stream().map(AiStreamClient.Delta::content).filter(x->!x.isEmpty()).toList());

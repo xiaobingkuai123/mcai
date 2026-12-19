@@ -78,7 +78,7 @@ class ConversationHistoryTest {
             var f=McAI.class.getDeclaredField(name); f.setAccessible(true); f.set(plugin,new java.util.concurrent.ConcurrentHashMap<>());
         }
         var candidate=McAI.class.getDeclaredField("candidateConfiguration"); candidate.setAccessible(true); candidate.set(plugin,new ThreadLocal<>());
-        plugin.personalModes=java.util.Map.of();
+        ConfigurationFixtures.initialize(plugin);
         return plugin;
     }
     @Test void clearingSessionsInvalidatesOnlyTargetPlayer(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
@@ -103,7 +103,8 @@ class ConversationHistoryTest {
             assertNull(plugin.activePlayerRequests.get(id));
             assertFalse(plugin.conversationMemories.containsKey(id));
             assertNull(plugin.activeSessionIds.get(id));
-            assertEquals(2, sessions.getActiveConversation(owner).join().historyNo());
+            assertEquals(1, sessions.getActiveConversation(owner).join().historyNo());
+            assertNotEquals(oldSession.id(), sessions.getActiveConversation(owner).join().id());
             assertEquals(otherSession, sessions.getActiveConversation(otherOwner).join());
             assertSame(current, plugin.activePlayerRequests.get(other));
             assertTrue(plugin.conversationMemories.containsKey(other));
@@ -117,7 +118,7 @@ class ConversationHistoryTest {
         var folder=java.nio.file.Files.createTempDirectory("mcai-publication");
         var field=org.bukkit.plugin.java.JavaPlugin.class.getDeclaredField("dataFolder");field.setAccessible(true);field.set(plugin,folder.toFile());
         for(String file:RuntimeConfiguration.FILES){java.nio.file.Files.createDirectories(folder.resolve(file).getParent());java.nio.file.Files.copy(java.nio.file.Path.of("src/main/resources",file),folder.resolve(file));}
-        var good=RuntimeConfiguration.load(folder.toFile(),"config.yml");plugin.applyConfigurationCandidate(good);
+        var good=RuntimeConfiguration.load(folder.toFile(),"config.yml");plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin,good));
         var old=plugin.runtime;var reached=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
         var candidate=new org.bukkit.configuration.file.YamlConfiguration() {
             @Override public String getString(String path,String fallback) {
@@ -127,7 +128,7 @@ class ConversationHistoryTest {
         };
         candidate.loadFromString(good.saveToString());candidate.set("ai.request.timeout-seconds",17);
         try(var executor=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
-            var task=executor.submit(()->plugin.applyConfigurationCandidate(candidate));
+            var task=executor.submit(()->plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin,candidate)));
             assertTrue(reached.await(5,java.util.concurrent.TimeUnit.SECONDS));
             assertSame(old,plugin.runtime);assertSame(old.http,plugin.getHttpClient());assertSame(good,plugin.getConfig());
             assertEquals(120,old.requests().values().iterator().next().configuration().getInt("ai.request.timeout-seconds"));
@@ -137,8 +138,8 @@ class ConversationHistoryTest {
         assertEquals(17,next.requests().values().iterator().next().configuration().getInt("ai.request.timeout-seconds"));
         assertEquals(120,old.requests().values().iterator().next().configuration().getInt("ai.request.timeout-seconds"));
         var bad=new org.bukkit.configuration.file.YamlConfiguration();bad.loadFromString(candidate.saveToString());bad.set("ai.sessions.title.max-output-tokens",0);
-        assertThrows(IllegalArgumentException.class,()->plugin.applyConfigurationCandidate(bad));assertSame(next,plugin.runtime);
-        for(var generation=next;generation!=null;generation=generation.previous)generation.cache.close();
+        assertThrows(IllegalArgumentException.class,()->ConfigurationFixtures.prepare(plugin,bad));assertSame(next,plugin.runtime);
+        next.retire();
     }
 
     @Test void invalidConfigurationCandidatePreservesAllAcceptedModesAndCache() throws Exception {
@@ -149,11 +150,11 @@ class ConversationHistoryTest {
         var field=org.bukkit.plugin.java.JavaPlugin.class.getDeclaredField("dataFolder");field.setAccessible(true);field.set(plugin,folder.toFile());
         java.nio.file.Files.createDirectories(folder.resolve("gui"));
         for(String file:java.util.List.of("config.yml","groups.yml","permissions.yml","gui/java.yml","gui/bedrock.yml"))java.nio.file.Files.copy(java.nio.file.Path.of("src/main/resources",file),folder.resolve(file));
-        plugin.applyConfigurationCandidate(good);
-        var modes=plugin.personalModes; int timeout=plugin.getConfig().getInt("ai.request.timeout-seconds");
+        plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin,good));
+        var modes=plugin.requestModes(); int timeout=plugin.getConfig().getInt("ai.request.timeout-seconds");
         var bad=org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(new java.io.StringReader(good.saveToString()));
         bad.set("ai.adapters.openai.api-type","unknown"); bad.set("ai.request.timeout-seconds",999);
-        assertThrows(IllegalArgumentException.class,()->plugin.applyConfigurationCandidate(bad));
-        assertSame(modes,plugin.personalModes); assertSame(good,plugin.getConfig()); assertEquals(timeout,plugin.getConfig().getInt("ai.request.timeout-seconds"));
+        assertThrows(IllegalArgumentException.class,()->ConfigurationFixtures.prepare(plugin,bad));
+        assertSame(modes,plugin.requestModes()); assertSame(good,plugin.getConfig()); assertEquals(timeout,plugin.getConfig().getInt("ai.request.timeout-seconds"));
     }
 }

@@ -14,14 +14,7 @@ public class GeminiAdapter implements ApiAdapter {
     @Override
     public String protocolId() { return "generate-content"; }
 
-    private final int timeoutSeconds;
-    public GeminiAdapter(int timeoutSeconds) { this.timeoutSeconds = timeoutSeconds; }
-
-    @Override public HttpRequest buildRequest(String baseUrl, String key, String model, int max,
-            List<Message> messages, boolean thinking) throws Exception {
-        return buildRequest(baseUrl, key, model, messages,
-                new ApiRequestOptions(.7, 1, max, timeoutSeconds, 0, false, thinking, 4096, "medium"));
-    }
+    public GeminiAdapter(int timeoutSeconds) {  }
 
     @Override public HttpRequest buildRequest(String baseUrl, String key, String model,
             List<Message> messages, ApiRequestOptions options) {
@@ -59,11 +52,6 @@ public class GeminiAdapter implements ApiAdapter {
                 requestParts.add(part);
             }
         }
-        JsonObject generation = new JsonObject();
-        if (continuationToken == null) generation.addProperty("maxOutputTokens", options.maxTokens());
-        generation.addProperty("temperature", options.temperature());
-        generation.addProperty("topP", options.topP());
-        if(options.parameters()==null) generation.add("thinkingConfig", thinkingConfig(model, options));
         JsonObject body = new JsonObject();
         if (continuationToken != null) body.addProperty("continuationToken", continuationToken);
         if (options.cachedContent() != null && !options.cachedContent().isBlank()) {
@@ -76,20 +64,13 @@ public class GeminiAdapter implements ApiAdapter {
             system.add("parts", systemParts);
             body.add("systemInstruction", system);
         }
-        body.add("contents", contents); body.add("generationConfig", generation);
-        if(options.parameters()!=null) { body.remove("generationConfig"); NativeParameters.merge(body,options.parameters()); }
+        body.add("contents", contents);
+        NativeParameters.merge(body, options.parameters());
         String url = baseUrl.replaceAll("/$", "") + "/v1beta/models/"
                 + (model.startsWith("models/") ? model.substring(7) : model) + ":generateContent";
         return authenticated(HttpRequest.newBuilder(URI.create(url)), key).header("Content-Type", "application/json")
                 .timeout(timeout)
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
-    }
-
-    static JsonObject thinkingConfig(String model, ApiRequestOptions options) {
-        JsonObject config = new JsonObject();
-        config.addProperty("includeThoughts", options.includeThoughts());
-        config.addProperty("thinkingBudget",options.thinkingEnabled()?options.thinkingBudget():0);
-        return config;
     }
 
     /** Keep signatures on their original part; never decode or expose them as display text. */

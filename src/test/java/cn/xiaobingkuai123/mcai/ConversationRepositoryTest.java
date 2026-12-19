@@ -63,7 +63,7 @@ class ConversationRepositoryTest {
         }
     }
 
-    @Test void deletesCascadeAndNeverReuseNumbers() throws Exception {
+    @Test void deletesCascadeAndReuseSmallestAvailableNumbers() throws Exception {
         try (var db = repository(100, uuid -> 2)) {
             var first = db.createConversation(player).join();
             var second = db.createConversation(player).join();
@@ -77,11 +77,42 @@ class ConversationRepositoryTest {
                 assertTrue(result.next());
                 assertEquals(0, result.getInt(1));
             }
-            assertEquals(3, db.deleteConversation(player, first.id()).join().historyNo());
+            assertEquals(1, db.deleteConversation(player, first.id()).join().historyNo());
             var cleared = db.deleteAllConversations(player).join();
-            assertEquals(4, cleared.historyNo());
+            assertEquals(1, cleared.historyNo());
             assertEquals(List.of(cleared), db.listConversations(player, 0, 10).join());
             assertEquals(foreign, db.getActiveConversation(other).join());
+        }
+    }
+
+    @Test void fillsGapsAcrossOwnersAndReopensWithoutChangingExistingSessions() throws Exception {
+        var owners = List.of(player, other, ConversationOwner.console(), ConversationOwner.publicAi());
+        try (var db = repository(100, id -> 100)) {
+            for (var owner : owners) {
+                var first = db.createConversation(owner).join();
+                var second = db.createConversation(owner).join();
+                var third = db.createConversation(owner).join();
+                db.appendRound(owner, third.id(), round("{}"), "provider", "model").join();
+                db.deleteConversation(owner, first.id()).join();
+                db.deleteConversation(owner, second.id()).join();
+                assertEquals(1, db.createConversation(owner).join().historyNo());
+                assertEquals(3, db.getConversation(owner, third.id()).join().historyNo());
+                assertEquals(round("{}"), db.loadMessages(owner, third.id()).join());
+            }
+        }
+        // A legacy counter must not influence allocation after upgrading an existing database.
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("sessions.db"));
+             var statement = connection.createStatement()) {
+            statement.executeUpdate("INSERT OR REPLACE INTO owner_counters VALUES('CONSOLE', 'CONSOLE', 999)");
+        }
+        try (var db = repository(100, id -> 100)) {
+            for (var owner : owners) {
+                var attempts = IntStream.range(0, 3).mapToObj(i -> db.createConversation(owner)).toList();
+                assertEquals(List.of(2, 4, 5), attempts.stream().map(f -> f.join().historyNo()).toList());
+                var reset = db.deleteAllConversations(owner).join();
+                assertEquals(1, reset.historyNo());
+                assertEquals(List.of(reset), db.listConversations(owner, 0, 10).join());
+            }
         }
     }
 
@@ -121,7 +152,7 @@ class ConversationRepositoryTest {
             assertTrue(db.updateTitle(player, active.id(), "Title", "READY").join());
             assertFalse(db.updateTitle(player, active.id(), "Old title", "FALLBACK").join());
             db.deleteConversation(player, active.id()).join();
-            assertEquals(7, db.createConversation(player).join().historyNo());
+            assertEquals(active.historyNo(), db.createConversation(player).join().historyNo());
         }
     }
 
@@ -159,13 +190,13 @@ class ConversationRepositoryTest {
             assertEquals(2, db.countConversations(player).join());
             assertEquals(active, db.getActiveConversation(player).join());
             var remaining = db.deleteConversation(player, active.id()).join();
-            assertEquals(3, db.deleteConversation(player, remaining.id()).join().historyNo());
+            assertEquals(1, db.deleteConversation(player, remaining.id()).join().historyNo());
             assertLimit(1, () -> db.createConversation(player).join());
-            assertEquals(4, db.deleteAllConversations(player).join().historyNo());
+            assertEquals(1, db.deleteAllConversations(player).join().historyNo());
             assertLimit(1, () -> db.createConversation(player).join());
             assertEquals(1, db.countConversations(other).join());
             playerLimit.set(2);
-            assertEquals(5, db.createConversation(player).join().historyNo());
+            assertEquals(2, db.createConversation(player).join().historyNo());
         }
     }
 

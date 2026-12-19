@@ -80,7 +80,6 @@ class ProviderMetadataFilterTest {
     }
 
     private static String request(ApiAdapter adapter, String model, ApiAdapter.Message message) throws Exception {
-        return BatchFixRegressionTest.body(adapter.buildRequest("http://localhost", "key", model,
-                100, List.of(new ApiAdapter.Message("user", "Question"), message), false));
+        return BatchFixRegressionTest.body(adapter.buildRequest("http://localhost", "key", model, List.of(new ApiAdapter.Message("user", "Question"), message), cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("chat", 100, 5, 0, false, false, 4096, "medium", null, false, "none", false, null)));
     }
 }

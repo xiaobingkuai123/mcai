@@ -100,7 +100,7 @@ class ConversationTitleServiceTest {
         assertEquals(80,JsonParser.parseString(settings.parametersFor("chat-completions","deepseek")).getAsJsonObject().get("max_tokens").getAsInt());
         for(ApiAdapter adapter:List.of(new OpenAIAdapter(5),new OpenAIResponsesAdapter(5),new AnthropicAdapter(5),new GeminiAdapter(5))) {
             String protocol=adapter.protocolId();settings.validateTarget(protocol,"generic");
-            var request=adapter.buildRequest("http://127.0.0.1:1","","unknown-title-model",List.of(new ApiAdapter.Message("user","title")),new ApiRequestOptions(.2,1,80,5,0,false,false,0,null,null,false,"none",false,settings.parametersFor(protocol)));
+            var request=adapter.buildRequest("http://127.0.0.1:1", "", "unknown-title-model", List.of(new ApiAdapter.Message("user","title")), cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 80, 5, 0, false, false, 0, null, null, false, "none", false, settings.parametersFor(protocol)));
             var body=NativeConfigurationTest.body(request);
             switch(protocol) {
                 case "chat-completions"->{assertEquals("none",body.get("reasoning_effort").getAsString());assertEquals(80,body.get("max_completion_tokens").getAsInt());}
@@ -134,9 +134,8 @@ class ConversationTitleServiceTest {
                  var sessions = new ConversationRepository(data.toFile());
                  var titles = new ConversationTitleService(sessions, () -> fail("DeepSeek must reuse its native title"), Logger.getAnonymousLogger())) {
                 var adapter = new DeepSeekAdapter(5);
-                var options = new ApiRequestOptions(.3, 1, 128, 5, 0, streaming, true, 0, "high", null, false, "none", true);
-                var request = adapter.buildRequest(url(server), "test-key", "deepseek-v4-pro",
-                        List.of(new ApiAdapter.Message("user", "Question")), options);
+                var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("deepseek", 128, 5, 0, streaming, true, 0, "high", null, false, "none", true, null);
+                var request = adapter.buildRequest(url(server), "test-key", "deepseek-v4-pro", List.of(new ApiAdapter.Message("user", "Question")), options);
                 var visible = new java.util.ArrayList<AiStreamClient.Delta>();
                 var response = streaming ? AiStreamClient.send(http, adapter, request, visible::add)
                         : adapter.parseResponse(http.send(request, HttpResponse.BodyHandlers.ofString()).body());

@@ -33,7 +33,70 @@ final class RuntimeConfiguration {
     PublicAiManager.Settings publicSettings;
     java.net.http.HttpClient http;
     GeminiCachedContentManager cache;
-    RuntimeConfiguration previous;
+    // One publication owner plus one lease per accepted request/title task.
+    private int owners = 1;
+    private boolean retired;
+    private boolean resourcesClosed;
+    private Runnable closedCallback = () -> {};
+    synchronized void onClose(Runnable callback) { closedCallback = callback; if (resourcesClosed) callback.run(); }
+    synchronized Lease retain() {
+        if (resourcesClosed) throw new IllegalStateException("Configuration resources already closed");
+        owners++;
+        return new Lease(this);
+    }
+    synchronized void retire() {
+        if (retired) return;
+        retired = true;
+        javaMenus.retire();bedrockMenus.retire();
+        release();
+    }
+    private synchronized void release() {
+        if (--owners == 0) closeResources();
+    }
+    synchronized void shutdown() {
+        retired = true;
+        javaMenus.retire();bedrockMenus.retire();
+        closeResources();
+    }
+    private void closeResources() {
+        if (resourcesClosed) return;
+        resourcesClosed = true;
+        if (cache != null) cache.close();
+        // shutdownNow does not wait for network threads on a server/entity thread.
+        if (http != null) http.shutdownNow();
+        closedCallback.run();
+    }
+    synchronized boolean resourcesClosed() { return resourcesClosed; }
+    synchronized int owners() { return owners; }
+    static final class Lease implements AutoCloseable {
+        private RuntimeConfiguration generation;
+        private Lease(RuntimeConfiguration generation) { this.generation = generation; }
+        RuntimeConfiguration configuration() { return generation; }
+        @Override public synchronized void close() {
+            if (generation == null) return;
+            var owned = generation;
+            generation = null;
+            owned.release();
+        }
+    }
+    void requireComplete() {
+        Objects.requireNonNull(configuration, "configuration");
+        Objects.requireNonNull(languages, "languages");
+        Objects.requireNonNull(sounds, "sounds");
+        Objects.requireNonNull(publicSettings, "publicSettings");
+        Objects.requireNonNull(titles, "titles");
+        Objects.requireNonNull(http, "http");
+        Objects.requireNonNull(cache, "cache");
+    }
+    String redact(String text) {
+        String safe = Objects.toString(text, "");
+        for (var connection : connections.values()) {
+            if (!connection.key().isBlank()) safe = safe.replace(connection.key(), "[REDACTED]");
+            for (String value : connection.headers().values())
+                if (!value.isBlank()) safe = safe.replace(value, "[REDACTED]");
+        }
+        return ChatManager.redactCredentials(safe);
+    }
     private org.bukkit.configuration.file.FileConfiguration configuration;
     private Map<String,McAI.PersonalMode> requests=Map.of();
     void prepare(org.bukkit.configuration.file.FileConfiguration config,Map<String,McAI.PersonalMode> requests){
@@ -48,11 +111,14 @@ final class RuntimeConfiguration {
     final List<Plan> plans;
     final String defaultPlan;
     final YamlConfiguration javaGui, bedrockGui;
+    final MenuPresentationCache javaMenus, bedrockMenus;
 
     private RuntimeConfiguration(long version, Map<String,Connection> connections, Map<String,Group> groups,
             Map<String,Option> options, List<Plan> plans, String defaultPlan, YamlConfiguration javaGui, YamlConfiguration bedrockGui) {
         this.version=version; this.connections=ordered(connections); this.groups=ordered(groups); this.options=ordered(options);
         this.plans=List.copyOf(plans); this.defaultPlan=defaultPlan; this.javaGui=javaGui; this.bedrockGui=bedrockGui;
+        this.javaMenus=new MenuPresentationCache(javaGui); this.bedrockMenus=new MenuPresentationCache(bedrockGui);
+        javaMenus.registerGroups(this.groups);bedrockMenus.registerGroups(this.groups);
     }
     static <K,V> Map<K,V> ordered(Map<K,V> map) { return Collections.unmodifiableMap(new LinkedHashMap<>(map)); }
     static String id(String id, String path) {
@@ -89,21 +155,7 @@ final class RuntimeConfiguration {
         var connections=new LinkedHashMap<String,Connection>();
         var adapters=section(config,"ai.adapters");
         for(String key:adapters.getKeys(false)) {
-            id(key,"config.yml:ai.adapters."+key); var s=section(adapters,key);
-            String type=text(s,"api-type");
-            if(!Set.of("chat","responses","messages","generate-content").contains(type)) throw error("config.yml:"+s.getCurrentPath()+".api-type","unsupported protocol");
-            String base=text(s,"base-url");try {McAI.validateBaseUrl(base);}catch(IllegalArgumentException invalid){throw error("config.yml:"+s.getCurrentPath()+".base-url","expected HTTPS URL or loopback HTTP URL");}
-            if(s.contains("headers")&&!s.isConfigurationSection("headers"))throw error("config.yml:"+s.getCurrentPath()+".headers","expected mapping");
-            var headers=new LinkedHashMap<String,String>(); var h=s.getConfigurationSection("headers");
-            if(h!=null) for(String name:h.getKeys(false)) {
-                if(!(h.get(name) instanceof String))throw error("config.yml:"+s.getCurrentPath()+".headers."+name,"expected string");
-                String value=h.getString(name,"");
-                if(!name.matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+")||value.contains("\r")||value.contains("\n")) throw error(s.getCurrentPath()+".headers","invalid HTTP header");
-                headers.put(name,value);
-            }
-            String auth=s.getString("authentication","default");
-            if(!Set.of("default","none","bearer","x-api-key","x-goog-api-key").contains(auth)) throw error(s.getCurrentPath()+".authentication","unsupported authentication");
-            connections.put(key,new Connection(key,provider(key,s.getString("provider")),type,s.getString("api-key",""),base,s.getString("api-version","2023-06-01"),ordered(headers),auth));
+            connections.put(key, readConnection(key, section(adapters, key)));
         }
         var groupFile=load(folder,"groups.yml"); var groupRoot=section(groupFile,"groups");
         var groups=new LinkedHashMap<String,Group>(); var options=new LinkedHashMap<String,Option>();
@@ -161,6 +213,23 @@ final class RuntimeConfiguration {
         var javaGui=load(folder,"gui/java.yml"); var bedrockGui=load(folder,"gui/bedrock.yml");
         validateGui(javaGui,false);validateGui(bedrockGui,true);
         return new RuntimeConfiguration(generation,connections,groups,options,plans,fallback,javaGui,bedrockGui);
+    }
+    static Connection readConnection(String key, ConfigurationSection s) {
+        id(key,"config.yml:ai.adapters."+key);
+            String type=text(s,"api-type");
+            if(!Set.of("chat","responses","messages","generate-content").contains(type)) throw error("config.yml:"+s.getCurrentPath()+".api-type","unsupported protocol");
+            String base=text(s,"base-url");try {McAI.validateBaseUrl(base);}catch(IllegalArgumentException invalid){throw error("config.yml:"+s.getCurrentPath()+".base-url","expected HTTPS URL or loopback HTTP URL");}
+            if(s.contains("headers")&&!s.isConfigurationSection("headers"))throw error("config.yml:"+s.getCurrentPath()+".headers","expected mapping");
+            var headers=new LinkedHashMap<String,String>(); var h=s.getConfigurationSection("headers");
+            if(h!=null) for(String name:h.getKeys(false)) {
+                if(!(h.get(name) instanceof String))throw error("config.yml:"+s.getCurrentPath()+".headers."+name,"expected string");
+                String value=h.getString(name,"");
+                if(!name.matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+")||value.contains("\r")||value.contains("\n")) throw error(s.getCurrentPath()+".headers","invalid HTTP header");
+                headers.put(name,value);
+            }
+            String auth=s.getString("authentication","default");
+            if(!Set.of("default","none","bearer","x-api-key","x-goog-api-key").contains(auth)) throw error(s.getCurrentPath()+".authentication","unsupported authentication");
+        return new Connection(key,provider(key,s.getString("provider")),type,s.getString("api-key",""),base,s.getString("api-version","2023-06-01"),ordered(headers),auth);
     }
     private static void validateRuntimeScalars(ConfigurationSection config) {
         for(String key:List.of("ai.request.timeout-seconds","ai.request.max-retries","ai.personal.console.max-context-rounds","ai.personal.streaming.answer-delay-ticks","ai.personal.streaming.update-ticks","ai.personal.streaming.preview-code-points","ai.personal.streaming.bossbar-hold-ticks","ai.public.cost-points","ai.public.context.max-rounds","ai.sessions.database.busy-timeout-ms","ai.sessions.context.max-sessions-per-owner")) {

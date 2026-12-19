@@ -1,36 +1,30 @@
 package cn.xiaobingkuai123.mcai.adapter;
 
-public record ApiRequestOptions(double temperature, double topP, int maxTokens, int timeoutSeconds,
-                                int maxRetries, boolean streaming, boolean thinkingEnabled,
-                                int thinkingBudget, String reasoningEffort, String cachedContent, boolean includeThoughts, String display, boolean titleEnabled, String nativeParameters) {
-    public ApiRequestOptions(double temperature, double topP, int maxTokens, int timeoutSeconds, int maxRetries, boolean streaming, boolean thinkingEnabled, int thinkingBudget, String reasoningEffort, String cachedContent, boolean includeThoughts, String display, boolean titleEnabled) {
-        this(temperature,topP,maxTokens,timeoutSeconds,maxRetries,streaming,thinkingEnabled,thinkingBudget,reasoningEffort,cachedContent,includeThoughts,display,titleEnabled,null);
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.util.Objects;
+
+/** Transport controls are independent of the protocol's native JSON parameters. */
+public record ApiRequestOptions(int timeoutSeconds, int maxRetries, boolean streaming,
+        boolean thinkingEnabled, String cachedContent, boolean titleEnabled, JsonObject nativeParameters) {
+    public ApiRequestOptions {
+        nativeParameters = Objects.requireNonNull(nativeParameters, "nativeParameters").deepCopy();
     }
-    public com.google.gson.JsonObject parameters() { return nativeParameters == null ? null : com.google.gson.JsonParser.parseString(nativeParameters).getAsJsonObject(); }
-    public ApiRequestOptions(double temperature, double topP, int maxTokens, int timeoutSeconds,
-                             int maxRetries, boolean streaming, boolean thinkingEnabled,
-                             int thinkingBudget, String reasoningEffort, String cachedContent,
-                             boolean includeThoughts, String display) {
-        this(temperature, topP, maxTokens, timeoutSeconds, maxRetries, streaming, thinkingEnabled,
-                thinkingBudget, reasoningEffort, cachedContent, includeThoughts, display, false);
+    public static ApiRequestOptions nativeRequest(int timeout, int retries, boolean streaming,
+            boolean thinking, String cache, boolean title, String json) {
+        return new ApiRequestOptions(timeout, retries, streaming, thinking, cache, title,
+                JsonParser.parseString(Objects.requireNonNull(json, "native parameters")).getAsJsonObject());
     }
-    public ApiRequestOptions(double temperature, double topP, int maxTokens, int timeoutSeconds,
-                             int maxRetries, boolean streaming, boolean thinkingEnabled,
-                             int thinkingBudget, String reasoningEffort, String cachedContent, boolean includeThoughts) {
-        this(temperature, topP, maxTokens, timeoutSeconds, maxRetries, streaming, thinkingEnabled, thinkingBudget, reasoningEffort, cachedContent, includeThoughts, includeThoughts ? "summary" : "none");
+    public JsonObject parameters() { return nativeParameters.deepCopy(); }
+    @Override public JsonObject nativeParameters() { return parameters(); }
+    public ApiRequestOptions withCachedContent(String resource) {
+        return new ApiRequestOptions(timeoutSeconds, maxRetries, streaming, thinkingEnabled, resource, titleEnabled, nativeParameters);
     }
-    public ApiRequestOptions(double temperature, double topP, int maxTokens, int timeoutSeconds,
-                             int maxRetries, boolean streaming, boolean thinkingEnabled,
-                             int thinkingBudget, String reasoningEffort, String cachedContent) {
-        this(temperature, topP, maxTokens, timeoutSeconds, maxRetries, streaming, thinkingEnabled,
-                thinkingBudget, reasoningEffort, cachedContent, thinkingEnabled);
-    }
-    public ApiRequestOptions(double temperature, double topP, int maxTokens, int timeoutSeconds,
-                             int maxRetries, boolean streaming, boolean thinkingEnabled,
-                             int thinkingBudget, String reasoningEffort) {
-        this(temperature, topP, maxTokens, timeoutSeconds, maxRetries, streaming, thinkingEnabled, thinkingBudget, reasoningEffort, null);
-    }
-    public static ApiRequestOptions defaults(int maxTokens, int timeoutSeconds, boolean thinking) {
-        return new ApiRequestOptions(.7, 1.0, maxTokens, timeoutSeconds, 0, false, thinking, 4096, "medium", null);
+    public int maxTokens() {
+        var json = nativeParameters;
+        if (json.has("generationConfig")) json = json.getAsJsonObject("generationConfig");
+        for (String key : java.util.List.of("maxOutputTokens", "max_output_tokens", "max_completion_tokens", "max_tokens"))
+            if (json.has(key)) return json.get(key).getAsInt();
+        return 32768;
     }
 }

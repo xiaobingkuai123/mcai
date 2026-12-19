@@ -273,29 +273,29 @@ public class EconomyManager {
     }
     boolean performPreChecks(Player player, String question, String mode,RuntimeConfiguration generation,RuntimeConfiguration.Plan plan) {
         if (plugin.activePlayerRequests.containsKey(player.getUniqueId())) {
-            player.sendMessage(plugin.languages().get(player, "stream-busy"));
+            player.sendMessage(generation.languages.get(player, "stream-busy"));
             return false;
         }
 
-        McAI.PersonalMode selected=(generation.configuration()!=null?generation.requests():plugin.requestModes()).get(mode);
-        if(selected==null||!generation.accessible(plan,generation.options.get(mode))) {player.sendMessage(plugin.languages().get(player,"no-permission"));return false;}
-        if(selected.apiKey().contains("xxx")) {player.sendMessage(plugin.languages().get(player,"no-api-key","provider",selected.provider()));return false;}
+        McAI.PersonalMode selected=generation.requests().get(mode);
+        if(selected==null||!generation.accessible(plan,generation.options.get(mode))) {player.sendMessage(generation.languages.get(player,"no-permission"));return false;}
+        if(selected.apiKey().contains("xxx")) {player.sendMessage(generation.languages.get(player,"no-api-key","provider",selected.provider()));return false;}
 
         GroupConfig groupConfig = groupConfig(plan);
         if (groupConfig.maxQuestionLength > 0 && question.length() > groupConfig.maxQuestionLength) {
-            player.sendMessage(plugin.languages().get(player, "question-too-long", "limit", String.valueOf(groupConfig.maxQuestionLength)));
+            player.sendMessage(generation.languages.get(player, "question-too-long", "limit", String.valueOf(groupConfig.maxQuestionLength)));
             return false;
         }
         // The authoritative round check runs on the full database session before HTTP submission.
-        var config=generation.configuration()!=null?generation.configuration():plugin.getConfig();
+        var config=generation.configuration();
         if (config.getBoolean("rate-limit.enabled",true)&&!plugin.rateLimiter.acquire(player.getUniqueId(),plan.values().getInt("request.per-minute",3))) {
-            player.sendMessage(plugin.languages().get(player, "rate-limited", "limit", String.valueOf(plan.values().getInt("request.per-minute",3))));
+            player.sendMessage(generation.languages.get(player, "rate-limited", "limit", String.valueOf(plan.values().getInt("request.per-minute",3))));
             return false;
         }
         if(config.getBoolean("daily-limit.enabled",true)&&groupConfig.maxPoints>=0) {
             var record=dailyUsageRecords.computeIfAbsent(player.getUniqueId(),id->new DailyUsageRecord());
             if(record.getRemaining(groupConfig.maxPoints)<selected.cost()) {
-                player.sendMessage(plugin.languages().get(player,"daily-limit-reached"));return false;
+                player.sendMessage(generation.languages.get(player,"daily-limit-reached"));return false;
             }
         }
         return true;

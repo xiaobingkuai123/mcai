@@ -87,7 +87,8 @@ class ChatTitleCommandTest {
             groups.set("groups.deepseek.options.off.model","deepseek-v4-flash");
             groups.set("groups.deepseek.options.high.model","deepseek-v4-pro");
             groups.save(data.resolve("groups.yml").toFile());
-            plugin.runtime=RuntimeConfiguration.read(data.toFile(),config,1);
+            set(JavaPlugin.class, plugin, "dataFolder", data.toFile());
+            plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin, config));
             plugin.sessions = sessions;
             plugin.titles = titles;
             config.set("ai.personal.console.max-context-rounds", 10);
@@ -96,17 +97,6 @@ class ChatTitleCommandTest {
                 public void runTaskLater(CommandSender sender, Runnable task, long delay) {}
                 public void runAsync(Runnable task) { task.run(); }
                 public void runGlobalTask(Runnable task) { task.run(); }
-            };
-            plugin.languageManager = new LanguageManager(plugin) {
-                @Override public synchronized void reload() {}
-                @Override public String get(String key, String... placeholders) {
-                    return "public-ai-context".equals(key) ? placeholders[5] : key;
-                }
-                @Override String get(CommandSender receiver, String key, String... placeholders) { return get(key, placeholders); }
-            };
-            plugin.soundManager = new SoundManager(plugin) {
-                @Override public void playThinkingStart(Player player) {}
-                @Override public void playAnswer(Player player) {}
             };
             plugin.economyManager = new EconomyManager(plugin) {
                 @Override public boolean performPreChecks(Player player, String question, String mode) { return true; }
@@ -117,21 +107,22 @@ class ChatTitleCommandTest {
                 @Override public Charge consumePoints(Player player, int cost) { return new Charge(new DailyUsageRecord(), null, 0); }
                 @Override Charge consumePoints(Player player,int cost,GroupConfig config,boolean enabled){return new Charge(null,"",0);}
             };
-            var adapter = new DeepSeekAdapter(5);
-            var normal = new McAI.PersonalMode("deepseek", adapter, "test-key", url, "deepseek-v4-flash", 128, false, "effort", 0, "high", "none", null, 0, 1, config, null);
-            var pro = new McAI.PersonalMode("deepseek", adapter, "test-key", url, "deepseek-v4-pro", 128, false, "effort", 0, "high", "none", null, 0, 1, config, null);
-            plugin.personalModes = Map.of("deepseek/off", normal, "deepseek/high", pro);
             plugin.chatManager = new ChatManager(plugin, plugin.economyManager);
             var commands = new CommandHandler(plugin, plugin.chatManager, plugin.economyManager);
             plugin.publicAiManager = new PublicAiManager(plugin);
             try {
                 UUID id = UUID.randomUUID();
                 var player = proxy(Player.class, Map.of("isOnline", true, "hasPermission", true, "getName", "Player", "getUniqueId", id));
-                var console = proxy(ConsoleCommandSender.class, Map.of());
+                var consoleMessages = new ArrayList<String>();
+                var console = (ConsoleCommandSender) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{ConsoleCommandSender.class}, (self, method, args) -> {
+                    if (method.getName().equals("sendMessage")) { consoleMessages.add((String) args[0]); return null; }
+                    return method.getReturnType() == boolean.class ? false : null;
+                });
                 for (var sender : List.<CommandSender>of(player, console)) {
                     var owner = sender == player ? ConversationOwner.player(id) : ConversationOwner.console();
                     for (String command : List.of("chat deepseek off", "chat deepseek high")) {
                         config.set("ai.sessions.title.mode", command.contains("high") ? "connection" : "same-model");
+                        plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin, config));
                         var ref = sessions.deleteAllConversations(owner).join();
                         assertTitle(commands, sender, command, owner, ref.id(), sessions, requests,
                                 command.contains("high") ? "deepseek-v4-pro" : "deepseek-v4-flash", sender == player);
@@ -142,6 +133,7 @@ class ChatTitleCommandTest {
                             "deepseek-v4-pro", true);
                 }
                 config.set("ai.personal.enabled", false);
+                plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin, config));
                 assertTrue(commands.onCommand(player, null, "ai", new String[]{"chat", "deepseek", "off", "Disabled question"}));
                 assertTrue(commands.onCommand(console, null, "ai", new String[]{"chat", "deepseek", "high", "Disabled question"}));
                 assertTrue(requests.isEmpty(), "Disabled private chats must not send HTTP requests");
@@ -149,6 +141,7 @@ class ChatTitleCommandTest {
                 assertTitle(commands, console, "public chat", ConversationOwner.publicAi(), publicRef.id(), sessions, requests,
                         "deepseek-v4-pro", true);
                 config.set("ai.personal.enabled", true);
+                plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin, config));
                 var ref = plugin.clearConsoleHistory().join();
                 commands.onCommand(console, null, "ai", new String[]{"chat", "deepseek", "off", "Fallback question"});
                 assertTrue(take(requests).has("title"));
@@ -159,12 +152,15 @@ class ChatTitleCommandTest {
                 assertFalse(take(requests).has("title"));
                 assertEquals("Manual title", sessions.getConversation(ConversationOwner.console(), manual.id()).join().title());
                 config.set("ai.sessions.title.mode", "none");
+                plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin, config));
                 ref = plugin.publicAiManager.clearHistory().join();
                 commands.onCommand(console, null, "ai", new String[]{"public", "chat", "Question"});
                 assertFalse(take(requests).has("title"));
                 assertEquals("NOT_STARTED", sessions.getConversation(ConversationOwner.publicAi(), ref.id()).join().titleStatus());
                 assertEquals(2, sessions.loadMessages(ConversationOwner.publicAi(), ref.id()).join().size());
                 assertTrue(requests.isEmpty());
+                assertTrue(consoleMessages.stream().anyMatch(message -> message.contains("public-ai-answer") && message.contains("Answer")),
+                        "Actual public command completion must directly reply to the initiating console");
                 verifyPublicGenerationSwitch(plugin,config,console,requests,beforeReply);
                 verifyPrivateFullSessionBeforeHttp(plugin,config,requests);
                 verifyConsoleRoundLimit(plugin, commands, console, requests, beforeReply);
@@ -182,11 +178,10 @@ class ChatTitleCommandTest {
         var old=plugin.runtime;
         var nextConfig=new YamlConfiguration();nextConfig.loadFromString(config.saveToString());
         nextConfig.set("ai.public.model","next-generation-model");nextConfig.set("ai.sessions.title.mode","none");
-        var next=RuntimeConfiguration.read(data.toFile(),nextConfig,old.version+1);
-        next.publicSettings=PublicAiManager.Settings.read(newConfigPlugin(nextConfig));
+        var next=ConfigurationFixtures.prepare(plugin,nextConfig);
         var commands=new CommandHandler(plugin,plugin.chatManager,plugin.economyManager);
         var ref=plugin.publicAiManager.clearHistory().join();
-        beforeReply.set(()->plugin.runtime=next);
+        beforeReply.set(()->plugin.publishConfiguration(next));
         commands.onCommand(console,null,"ai",new String[]{"public","chat","accepted old request"});
         assertEquals("deepseek-v4-pro",take(requests).get("model").getAsString());
         assertEquals(2,plugin.sessions.loadMessages(ConversationOwner.publicAi(),ref.id()).join().size());
@@ -195,7 +190,7 @@ class ChatTitleCommandTest {
         assertEquals(4,plugin.sessions.loadMessages(ConversationOwner.publicAi(),ref.id()).join().size());
         var audits=plugin.sessions.audits(ConversationOwner.publicAi(),ref.id()).join();
         assertEquals(List.of(old.version,next.version),audits.stream().map(ConversationRepository.Audit::version).toList());
-        plugin.runtime=old;
+        plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin,config));
     }
     private McAI newConfigPlugin(YamlConfiguration config) throws Exception {return plugin(config,null);}
 
@@ -203,9 +198,9 @@ class ChatTitleCommandTest {
         var oldRuntime=plugin.runtime;var oldEconomy=plugin.economyManager;var oldChat=plugin.chatManager;var oldScheduler=plugin.schedulerAdapter;
         var permissions=RuntimeConfiguration.load(data.toFile(),"permissions.yml");
         for(String plan:permissions.getConfigurationSection("plans").getKeys(false)){permissions.set("plans."+plan+".sessions.mode","accumulate");permissions.set("plans."+plan+".sessions.context-rounds",1);}permissions.save(data.resolve("permissions.yml").toFile());
-        plugin.runtime=RuntimeConfiguration.read(data.toFile(),config,2);
-        var oldModes=plugin.personalModes;var selected=oldModes.get("deepseek/off");
-        plugin.personalModes=Map.of("deepseek/off",new McAI.PersonalMode(selected.provider(),selected.adapter(),selected.apiKey(),selected.baseUrl(),selected.model(),selected.maxTokens(),selected.thinking(),selected.strengthType(),selected.thinkingBudget(),selected.strengthValue(),selected.display(),selected.nativeParameters(),1,2,selected.configuration(),selected.connection()));
+        var groups=RuntimeConfiguration.load(data.toFile(),"groups.yml");
+        groups.set("groups.deepseek.options.off.cost-points",1);groups.save(data.resolve("groups.yml").toFile());
+        plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin,config));
         var workers=new java.util.ArrayDeque<Runnable>();var online=new java.util.concurrent.atomic.AtomicBoolean(true);
         var id=UUID.randomUUID();
         var player=Player.class.cast(Proxy.newProxyInstance(Player.class.getClassLoader(),new Class<?>[]{Player.class},(self,method,args)->switch(method.getName()){
@@ -228,7 +223,7 @@ class ChatTitleCommandTest {
             assertTrue(requests.isEmpty());assertFalse(plugin.activePlayerRequests.containsKey(id));assertEquals(2,plugin.sessions.loadMessages(owner,session).join().size());
         }
         assertEquals(2,refunds.get(),"both rejected rounds release their reserved points");
-        plugin.economyManager=oldEconomy;plugin.chatManager=oldChat;plugin.schedulerAdapter=oldScheduler;plugin.runtime=oldRuntime;plugin.personalModes=oldModes;
+        plugin.economyManager=oldEconomy;plugin.chatManager=oldChat;plugin.schedulerAdapter=oldScheduler;plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin,config));
     }
 
     private static void verifyConsoleRoundLimit(McAI plugin, CommandHandler commands, ConsoleCommandSender console,
@@ -261,6 +256,7 @@ class ChatTitleCommandTest {
         workers.remove().run();
         take(requests);
         assertNull(beforeReply.get());
+        Thread.interrupted(); // The controlled worker runs on this test thread; cancellation correctly interrupts it.
         var cleared = plugin.sessions.getActiveConversation(owner).join();
         assertTrue(plugin.sessions.loadMessages(owner, cleared.id()).join().isEmpty());
         assertEquals("NOT_STARTED", cleared.titleStatus());
@@ -313,8 +309,7 @@ class ChatTitleCommandTest {
             set(McAI.class, plugin, name, new ConcurrentHashMap<>());
         }
         set(McAI.class, plugin, "candidateConfiguration", new ThreadLocal<>());
-        set(McAI.class, plugin, "acceptedConfiguration", config);
-        set(McAI.class, plugin, "httpClient", http);
+        ConfigurationFixtures.initialize(plugin);
         set(JavaPlugin.class, plugin, "isEnabled", true);
         set(JavaPlugin.class, plugin, "logger", Logger.getAnonymousLogger());
         return plugin;

@@ -13,15 +13,10 @@ public class AnthropicAdapter implements ApiAdapter {
     @Override
     public String protocolId() { return "messages"; }
 
-    private final int timeoutSeconds;
     private final String apiVersion;
     public AnthropicAdapter(int timeoutSeconds) { this(timeoutSeconds, "2023-06-01"); }
     public AnthropicAdapter(int timeoutSeconds, String apiVersion) {
-        this.timeoutSeconds = timeoutSeconds;
         this.apiVersion = apiVersion == null || apiVersion.isBlank() ? "2023-06-01" : apiVersion;
-    }
-    @Override public HttpRequest buildRequest(String baseUrl, String key, String model, int max, List<Message> messages, boolean thinking) throws Exception {
-        return buildRequest(baseUrl, key, model, messages, new ApiRequestOptions(.7, 1, max, timeoutSeconds, 0, false, thinking, 4096, "medium"));
     }
     @Override public HttpRequest buildRequest(String baseUrl, String key, String model, List<Message> messages, ApiRequestOptions o) {
         JsonArray a = new JsonArray();
@@ -75,20 +70,11 @@ public class AnthropicAdapter implements ApiAdapter {
         }
         JsonObject body = new JsonObject(); body.addProperty("model", model); body.add("messages", a);
         if (systemBlocks.size() > 0) body.add("system", systemBlocks);
-        body.addProperty("max_tokens", o.maxTokens()); body.addProperty("stream", o.streaming());
-        if(o.parameters()!=null) {body.remove("max_tokens");NativeParameters.merge(body,o.parameters());}
-        else configureThinking(body,model,o);
+        body.addProperty("stream", o.streaming());
+        NativeParameters.merge(body, o.parameters());
         return authenticated(HttpRequest.newBuilder().uri(URI.create(ApiUrls.v1(baseUrl, "/messages"))), key)
                 .header("Content-Type", "application/json").header("anthropic-version", apiVersion)
                 .timeout(Duration.ofSeconds(o.timeoutSeconds())).POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
-    }
-    public static void configureThinking(JsonObject body, String model, ApiRequestOptions o) {
-        if ("reasoning".equals(o.display())) throw new IllegalArgumentException("Anthropic does not expose raw reasoning; use summary or none");
-        if (!java.util.Set.of("none", "summary").contains(o.display())) throw new IllegalArgumentException("Invalid Anthropic display");
-        JsonObject t = new JsonObject();
-        t.addProperty("type",o.thinkingEnabled()?"enabled":"disabled");
-        if(o.thinkingEnabled()) t.addProperty("budget_tokens",o.thinkingBudget());
-        body.add("thinking", t);
     }
     private static JsonElement contentBlock(Message message) {
         String type = message.blockType() == null ? "text" : message.blockType();

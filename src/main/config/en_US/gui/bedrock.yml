@@ -1,3 +1,6 @@
+# Cache styles and static display templates for this configuration version; dynamic content stays current.
+cache:
+  enabled: true
 # --------------------------------
 # McAI Bedrock Form Configuration
 #

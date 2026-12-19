@@ -128,8 +128,7 @@ public class LanguageManager {
         String get(String key, String... placeholders);
     }
 
-    Messages forRecipient(CommandSender recipient) {
-        var snapshot = languages;
+    private String recipientLocale(CommandSender recipient, Languages snapshot) {
         String locale = null;
         if (AUTO.equals(snapshot.mode()) && recipient instanceof Player player) {
             if (plugin.isFloodgateEnabled() && plugin.isBedrockPlayer(player)) {
@@ -138,6 +137,18 @@ public class LanguageManager {
             }
             if (locale == null || locale.isBlank()) locale = player.locale().toLanguageTag();
         }
+        return locale;
+    }
+
+    String templateLanguage(CommandSender recipient) {
+        var snapshot=languages;
+        String selected=AUTO.equals(snapshot.mode())?normalize(recipientLocale(recipient,snapshot)):snapshot.mode();
+        return snapshot.files().containsKey(selected)?selected:snapshot.defaultLanguage();
+    }
+
+    Messages forRecipient(CommandSender recipient) {
+        var snapshot=languages;
+        String locale=recipientLocale(recipient,snapshot);
         String selectedLocale = locale;
         return (key, placeholders) -> format(message(snapshot.files(), snapshot.mode(), snapshot.defaultLanguage(), selectedLocale, recipient instanceof Player, key), placeholders);
     }

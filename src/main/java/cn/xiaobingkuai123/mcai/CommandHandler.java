@@ -21,6 +21,9 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
             sender.sendMessage(plugin.languages().get(sender, "command-block-denied"));
             return true;
         }
+        if (args.length > 0 && args[0].equalsIgnoreCase("admin")) {
+            new AdminSessionReview(plugin).command(sender, args); return true;
+        }
         if(args.length==2 && args[0].equalsIgnoreCase("plan") && isPublicAdmin(sender)) {
             Player target=Bukkit.getPlayer(args[1]);
             if(target==null){sender.sendMessage(plugin.languages().get(sender,"player-not-found","player",args[1]));return true;}
@@ -140,10 +143,26 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
                     });
                 });
             } else if (args.length == 3 && args[1].equalsIgnoreCase("setname")) {
-                try {
-                    plugin.publicAiManager.setTrigger(args[2]);
-                    sender.sendMessage(plugin.languages().get(sender, "public-ai-setname-success", "name", plugin.getConfig().getString("ai.public.trigger")));
-                } catch (IllegalArgumentException e) { sender.sendMessage(plugin.languages().get(sender, "public-ai-setname-invalid")); }
+                var language = plugin.languages();
+                plugin.publicAiManager.setTrigger(args[2]).thenAccept(result -> {
+                    Runnable reply = () -> {
+                        if (!plugin.isEnabled() || sender instanceof Player player && !player.isOnline()) return;
+                        String key = switch (result.status()) {
+                            case SUCCESS -> "public-ai-setname-success";
+                            case INVALID -> "public-ai-setname-invalid";
+                            case BUSY -> "reload-busy";
+                            case SAVE_FAILED, STOPPED -> "public-ai-save-failed";
+                        };
+                        sender.sendMessage(language.get(sender, key, "name", Objects.toString(result.name(), "")));
+                    };
+                    if (!plugin.isEnabled()) return;
+                    try {
+                        if (sender instanceof Player player) plugin.schedulerAdapter.runTask(player, reply, () -> {});
+                        else plugin.schedulerAdapter.runGlobalTask(reply);
+                    } catch (RuntimeException submissionFailure) {
+                        plugin.getLogger().warning("Unable to schedule public trigger result");
+                    }
+                });
             } else sendPublicUsage(sender, plugin.languages().forRecipient(sender)::get);
         }, null);
     }
@@ -229,6 +248,8 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
             sender.sendMessage(lang.get("help-take"));
             sender.sendMessage(lang.get("help-reload"));
         }
+        if (sender.hasPermission("mcai.admin")) sender.sendMessage(lang.get("help-session-internal-id"));
+        if (AdminSessionReview.authorized(sender)) sender.sendMessage(lang.get("help-admin-session-view"));
         sender.sendMessage(lang.get("help-help"));
     }
 
@@ -239,14 +260,6 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
         }
         plugin.sounds().playMenuOpen(player);
         new JavaMainMenu(plugin, player).open();
-    }
-
-    private void startChatInput(Player player) {
-        plugin.waitingInputType.put(player.getUniqueId(), "chat");
-        player.closeInventory();
-        int points = economyManager.getRemainingPoints(player);
-        player.sendMessage(plugin.languages().get(player, "chat-input-prompt"));
-        player.sendMessage(plugin.languages().get(player, "chat-input-balance", "points", String.valueOf(points)));
     }
 
     void reloadAsync(CommandSender sender) {
@@ -277,6 +290,7 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
+        if (args.length >= 2 && args[0].equalsIgnoreCase("admin")) return new AdminSessionReview(plugin).complete(sender, args);
         boolean privateAccess = sender instanceof Player player && player.hasPermission("mcai.use");
         if (args.length >= 2 && args[0].equalsIgnoreCase("session")) {
             if (!privateAccess) return List.of();
@@ -286,7 +300,8 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
         List<String> suggestions = new ArrayList<>();
         if (args.length == 1) {
             String prefix = args[0].toLowerCase();
-            for (String s : new String[]{"public", "chat", "buy", "give", "take", "clear", "reload", "help", "session", "stop"}) {
+            for (String s : new String[]{"public", "chat", "buy", "give", "take", "clear", "reload", "help", "session", "stop", "admin"}) {
+                if (s.equals("admin") && !AdminSessionReview.authorized(sender)) continue;
                 if ((s.equals("give") || s.equals("take") || s.equals("reload")) && !isPublicAdmin(sender)) continue;
                 if ((s.equals("session") || s.equals("stop")) && !privateAccess) continue;
                 if (s.equals("buy") && (!privateAccess || !economyManager.isPointPurchaseAvailable())) continue;

@@ -6,6 +6,19 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MenuStyleTest {
+    @Test void navigationDoesNotInheritModelLore() {
+        var gui = new YamlConfiguration();
+        gui.set("menus.options.lore", List.of("Cost: {cost}", "Thinking: {thinking}"));
+        gui.set("menus.options-test.lore", List.of("Model: {model}"));
+        for (String action : List.of("previous", "next", "back", "close")) {
+            assertTrue(MenuStyle.resolve(gui, "options-test", action).getStringList("lore").isEmpty());
+        }
+        assertEquals(List.of("Model: {model}"), MenuStyle.resolve(gui, "options-test", "model-a").getStringList("lore"));
+        gui.set("navigation.back.lore", List.of("Return"));
+        assertEquals(List.of("Return"), MenuStyle.resolve(gui, "options-test", "back").getStringList("lore"));
+        gui.set("menus.options-test.buttons.back.lore", List.of("Custom return"));
+        assertEquals(List.of("Custom return"), MenuStyle.resolve(gui, "options-test", "back").getStringList("lore"));
+    }
     @Test void navigationOverridesReachEveryMenuCategory() {
         var gui=new YamlConfiguration();gui.set("defaults.material","PAPER");gui.set("menus.groups.material","BOOK");gui.set("menus.options.material","ENCHANTED_BOOK");
         for(String action:List.of("previous","next","back")) {
