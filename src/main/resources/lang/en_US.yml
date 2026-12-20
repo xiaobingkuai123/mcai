@@ -1,10 +1,10 @@
 prefix: '&7[&bAI&7]&r '
 thinking: '&7AI thinking...'
 history-cleared: '&aHistory cleared!'
-round-limit-title: Conversation window full
-round-limit-content: The history limit was reached. Start a new conversation window?
-round-limit-next: Start next window
-round-limit-cancel: Cancel
+round-limit-title: '&eConversation window full'
+round-limit-content: '&eThe history limit was reached. Start a new conversation window?'
+round-limit-next: '&aStart next window'
+round-limit-cancel: '&7Cancel'
 round-limit-started: '&aA new conversation window has started.'
 round-limit-reached: '&cConversation limit reached ({limit} rounds). Clear history
   before continuing.'
@@ -25,16 +25,16 @@ no-api-key: '&cPlease configure {provider} API key first!'
 console-name: Console
 command-block-denied: '&cCommand blocks cannot use this command.'
 help-header: '&6===== &bMcAI Help &6====='
-help-chat: /ai chat <group> <option> <message>
+help-chat: '&e/ai chat <group> <option> <message>'
 help-buy: '&e/ai buy [amount] &7- Buy points ({price})'
 help-give: '&a/ai give <player> <amount> &7- Give points (admin)'
 help-take: '&c/ai take <player> <amount> &7- Take points (admin)'
 help-clear: '&c/ai clear &7- Clear history'
 help-reload: '&c/ai reload &7- Reload (admin)'
 help-help: '&b/ai help &7- Help'
-help-points: '&7Daily free: {free} | Reset daily'
+help-points: '&7Daily free: &e{free}&7 | Reset daily'
 gui-main-title: '&8AI Assistant'
-gui-normal-btn: AI chat
+gui-normal-btn: '&bAI chat'
 gui-normal-lore: '&7Fast model'
 gui-pro-btn: '&6💎 Pro'
 gui-pro-lore: '&7Pro model'
@@ -44,7 +44,7 @@ gui-buy-btn: '&6🪙 Buy Points'
 gui-buy-lore: '&7Left: {free} | Bought: {bought}&r
 
   &7&o⚠ Today only'
-gui-buy-lore-no-economy: '&7Points left: {free}'
+gui-buy-lore-no-economy: '&7Points left: &e{free}&7'
 mode-title: '&8Select Thinking'
 mode-nothink: '&a⚡ No Thinking'
 mode-nothink-lore: '&7Costs &e{cost} pt(s)'
@@ -63,61 +63,61 @@ buy-input-prompt: '&aEnter amount (price {price}), or &ec&a / &ecancel&a to canc
 buy-input-remain: '&7Bought: &e{bought} &7| Max: &e{max}'
 buy-input-remain-unlimited: '&7Bought: &e{bought} &7| Max: &eUnlimited points'
 buy-input-cancelled: '&eCancelled.'
-buy-success: '&aBought {amount} pts (today) for {cost}. Balance: {balance}'
-buy-not-enough-money: '&cNeed {cost}, have {balance}'
-buy-max-today: '&cMax {remain} more today.'
+buy-success: '&aBought &e{amount}&a pts (today) for &e{cost}&a. Balance: &e{balance}&a'
+buy-not-enough-money: '&cNeed &e{cost}&c, have &e{balance}&c'
+buy-max-today: '&cMax &e{remain}&c more today.'
 buy-invalid-number: '&cInvalid number.'
 buy-disabled: '&cEconomy disabled.'
 buy-transaction-failed: '&cTransaction failed.'
 give-success: '&aGave &e{player} &a{amount} pts (today).'
 give-success-broadcast: '&aYou received &e{amount} &apoints (today)!'
 take-success: '&aTook {amount} pts from &e{player}&a.'
-take-success-broadcast: '&c{amount} points were taken from you.'
+take-success-broadcast: '&c&e{amount}&c points were taken from you.'
 player-not-found: '&cPlayer &e{player} &cnot found or offline.'
 reasoning-summary-label: '&7&o===== Reasoning Summary ====='
 answer-label: '&f===== Answer ====='
-bedrock-main-title: AI Assistant
-bedrock-normal-btn: Normal
-bedrock-pro-btn: Pro
-bedrock-buy-btn: Buy Points
-bedrock-clear-btn: Clear All History
-bedrock-back-btn: Back
-bedrock-chat-title: Ask AI
-bedrock-chat-input: Question
+bedrock-main-title: '&bAI Assistant'
+bedrock-normal-btn: '&bNormal'
+bedrock-pro-btn: '&6Pro'
+bedrock-buy-btn: '&eBuy Points'
+bedrock-clear-btn: '&cClear All History'
+bedrock-back-btn: '&7Back'
+bedrock-chat-title: '&bAsk AI'
+bedrock-chat-input: '&7Question'
 bedrock-chat-placeholder: e.g. How to craft a table?
-bedrock-clear-title: Confirm
-bedrock-clear-content: Delete all history?
-bedrock-clear-confirm: 'Yes'
-bedrock-clear-cancel: 'No'
-bedrock-buy-title: Buy Points
-bedrock-buy-info: 'Left: {free}
+bedrock-clear-title: '&cConfirm'
+bedrock-clear-content: '&cDelete all history?'
+bedrock-clear-confirm: '&aYes'
+bedrock-clear-cancel: '&cNo'
+bedrock-buy-title: '&eBuy Points'
+bedrock-buy-info: '&7Left: &e{free}&7
 
-  Bought: {bought}
+  Bought: &e{bought}&7
 
-  Max: {max}
+  Max: &e{max}&7
 
-  Price: {price}
+  Price: &e{price}&7
 
-  Balance: {balance}
+  Balance: &e{balance}&7
 
 
   ⚠ Today only'
-bedrock-buy-input: Amount
+bedrock-buy-input: '&eAmount'
 bedrock-buy-placeholder: e.g. 5
-console-usage: 'Usage: /ai [pro] chat [think] <msg> | /ai give <player> <amount> |
+console-usage: '&eUsage: /ai [pro] chat [think] <msg> | /ai give <player> <amount> |
   /ai take <player> <amount> | /ai clear | /ai reload | /ai help'
-console-usage-chat: /ai chat <group> <option> <message>
-console-usage-give: 'Usage: /ai give <player> <amount>'
-console-usage-take: 'Usage: /ai take <player> <amount>'
-console-message-required: Message cannot be empty
-console-clear: Console history cleared.
-console-round-limit-reached: Console conversation limit reached ({limit} rounds).
-  Run /ai clear to clear history before continuing.
-console-thinking: Thinking...
-console-buy-disabled: Buy is only available for players.
-console-give-success: Gave {player} {amount} points.
-console-take-success: Took {amount} points from {player}.
-console-player-not-found: Player {player} not found.
+console-usage-chat: '&e/ai chat <group> <option> <message>'
+console-usage-give: '&eUsage: /ai give <player> <amount>'
+console-usage-take: '&eUsage: /ai take <player> <amount>'
+console-message-required: '&cMessage cannot be empty'
+console-clear: '&aConsole history cleared.'
+console-round-limit-reached: '&cConsole conversation limit reached ({limit} rounds).
+  Run /ai clear to clear history before continuing.'
+console-thinking: '&7Thinking...'
+console-buy-disabled: '&cBuy is only available for players.'
+console-give-success: '&aGave {player} {amount} points.'
+console-take-success: '&aTook {amount} points from {player}.'
+console-player-not-found: '&cPlayer {player} not found.'
 log-vault-not-found: Vault not found, economy disabled
 log-provider-section-missing: Config section api.{provider} not found
 log-api-key-warning: api.{provider}.key is not configured
@@ -138,8 +138,8 @@ log-points-refunded: 'Points refunded [{player}]: {points}'
 stream-busy: '&eYour previous question is still being processed.'
 stream-timeout: '&cAI request timed out. Points spent were refunded.'
 stream-failed: '&cAI output was interrupted. Points spent were refunded.'
-stream-thinking-title: AI thinking
-stream-answer-title: AI answering
+stream-thinking-title: '&eAI thinking'
+stream-answer-title: '&bAI answering'
 public-ai-save-failed: '&cUnable to save public AI state; check server logs and file
   permissions.'
 personal-ai-disabled: '&cPrivate AI is disabled.'
@@ -161,15 +161,15 @@ public-ai-summary: '&7[AI] Reasoning summary: {text}'
 public-ai-answer: '&f[AI] Answer: {text}'
 public-ai-request-failed: '&cPublic AI failed or was interrupted. Points were refunded.'
 public-ai-cleared: '&aPublic AI history cleared and unlocked.'
-public-ai-setname-success: '&aPublic trigger changed to @{name}.'
+public-ai-setname-success: '&aPublic trigger changed to @&e{name}&a.'
 public-ai-setname-invalid: '&cName must be nonempty, contain no whitespace/control
   characters, and be at most 24 code points.'
-public-ai-clear-select: Choose history to clear
+public-ai-clear-select: '&eChoose history to clear'
 public-ai-clear-personal: '&eClear personal history'
 public-ai-clear-public: '&cClear public AI history'
-public-ai-clear-confirm: Clear public AI history?
-public-ai-personal-confirm: Clear personal history?
-public-ai-decision-title: Start a new public AI session?
+public-ai-clear-confirm: '&eClear public AI history?'
+public-ai-personal-confirm: '&eClear personal history?'
+public-ai-decision-title: '&eStart a new public AI session?'
 public-ai-accept: '&aStart a new session'
 public-ai-reject: '&cReject and lock public AI'
 public-ai-gui-lore: '&7Click to choose; permissions are checked again.'
@@ -179,69 +179,69 @@ public-ai-session-locked: '&cAn administrator rejected a new session. Public AI 
 public-ai-decision-timeout: '&cAdministrator decision timed out. Public AI is locked
   until an administrator clears public history.'
 public-ai-admin-usage: '&eAdmin usage: /ai public clear | /ai public setname <name>'
-session-save-failed: Answer received, but the round could not be saved.
-gui-sessions-btn: Sessions
-gui-new-session-btn: New session
-gui-session-list-title: Sessions
-gui-session-detail-title: Session details
-gui-session-view-title: Messages
-gui-session-empty: No sessions yet
-gui-session-item-lore: Session information
-gui-session-continue: Set active and continue
-gui-session-view: View messages
-gui-session-delete: Delete session
-gui-session-back: Back
-gui-session-prev: Previous page
-gui-session-next: Next page
-gui-session-page: Page {page}
-gui-session-active: Active session
-gui-session-delete-confirm: Delete this session?
-gui-session-delete-success: Session deleted
-gui-session-created: New session created
-gui-session-title-status: 'Title status: {value}'
-gui-session-title-not-started: Not generated yet
-gui-session-title-pending: Generating
-gui-session-title-ready: Ready
-gui-session-title-fallback: Fallback title in use
-gui-session-title-unknown: Unknown
-gui-session-new: New Conversation
-gui-session-limit-reached: Session limit reached ({limit}). Delete an existing session
-  before creating another.
-gui-session-busy: Wait for the current request to finish
-gui-session-load-failed: Could not complete the session operation
-gui-session-server-management: Server sessions
-gui-session-public-ai: Public AI sessions
-gui-session-console: Console sessions
-gui-session-clear-all: Clear all sessions
-gui-session-clear-all-confirm: Clear all sessions?
-gui-session-created-at: 'Created: {value}'
-gui-session-updated-at: 'Updated: {value}'
-gui-session-provider: 'Last provider: {value}'
-gui-session-rounds: 'Rounds: {value}'
-gui-session-model: 'Last model: {value}'
-gui-session-user: User
+session-save-failed: '&cAnswer received, but the round could not be saved.'
+gui-sessions-btn: '&bSessions'
+gui-new-session-btn: '&aNew session'
+gui-session-list-title: '&8Sessions'
+gui-session-detail-title: '&8Session details'
+gui-session-view-title: '&8Messages'
+gui-session-empty: '&7No sessions yet'
+gui-session-item-lore: '&7Session information'
+gui-session-continue: '&aSet active and continue'
+gui-session-view: '&bView messages'
+gui-session-delete: '&cDelete session'
+gui-session-back: '&7Back'
+gui-session-prev: '&7Previous page'
+gui-session-next: '&7Next page'
+gui-session-page: '&7Page &e{page}&7'
+gui-session-active: '&aActive session'
+gui-session-delete-confirm: '&eDelete this session?'
+gui-session-delete-success: '&aSession deleted'
+gui-session-created: '&aNew session created'
+gui-session-title-status: '&7Title status: {value}'
+gui-session-title-not-started: '&7Not generated yet'
+gui-session-title-pending: '&eGenerating'
+gui-session-title-ready: '&aReady'
+gui-session-title-fallback: '&eFallback title in use'
+gui-session-title-unknown: '&7Unknown'
+gui-session-new: '&bNew Conversation'
+gui-session-limit-reached: '&cSession limit reached ({limit}). Delete an existing session
+  before creating another.'
+gui-session-busy: '&eWait for the current request to finish'
+gui-session-load-failed: '&cCould not complete the session operation'
+gui-session-server-management: '&bServer sessions'
+gui-session-public-ai: '&bPublic AI sessions'
+gui-session-console: '&bConsole sessions'
+gui-session-clear-all: '&cClear all sessions'
+gui-session-clear-all-confirm: '&eClear all sessions?'
+gui-session-created-at: '&7Created: &e{value}&7'
+gui-session-updated-at: '&7Updated: &e{value}&7'
+gui-session-provider: '&7Last provider: &e{value}&7'
+gui-session-rounds: '&7Rounds: &e{value}&7'
+gui-session-model: '&7Last model: &e{value}&7'
+gui-session-user: '&6User'
 gui-session-assistant: AI
-gui-sessions-btn-lore: Browse, resume, or delete your sessions.
-gui-new-session-btn-lore: Start a new, empty session.
-gui-session-server-management-lore: Manage Public AI and console sessions.
-gui-buy-action-lore: Click to buy points for chat.
-session-command-help: '/ai session list [page] | new | open <number> | view <number> | rename <number> <name> | delete <number> | clear'
-session-command-invalid: 'Usage: /ai session open|view|delete <number> or --id <internal-ID>; rename takes the same address followed by a name. Numbers must be positive integers.'
-session-command-page-invalid: The page number is invalid or out of range.
-session-command-id-invalid: 'Enter a positive session number.'
-session-command-name-invalid: Use 1 to {limit} characters without control or formatting
-  characters.
-session-command-renamed: Session renamed to {name}.
-session-command-opened: 'Switched to session #{number}.'
-session-command-not-found: 'Session does not exist or access is denied.'
-session-command-page: Private sessions (page {page}/{pages})
-session-command-row: '#{id} | {name} | Updated {updated}'
+gui-sessions-btn-lore: '&7Browse, resume, or delete your sessions.'
+gui-new-session-btn-lore: '&7Start a new, empty session.'
+gui-session-server-management-lore: '&7Manage Public AI and console sessions.'
+gui-buy-action-lore: '&7Click to buy points for chat.'
+session-command-help: '&e/ai session list [page] | new | open <number> | view <number> | rename <number> <name> | delete <number> | clear'
+session-command-invalid: '&cUsage: /ai session open|view|delete <number> or --id <internal-ID>; rename takes the same address followed by a name. Numbers must be positive integers.'
+session-command-page-invalid: '&cThe page number is invalid or out of range.'
+session-command-id-invalid: '&cEnter a positive session number.'
+session-command-name-invalid: '&cUse 1 to {limit} characters without control or formatting
+  characters.'
+session-command-renamed: '&aSession renamed to &e{name}&a.'
+session-command-opened: '&aSwitched to session #&e{number}&a.'
+session-command-not-found: '&cSession does not exist or access is denied.'
+session-command-page: '&6Private sessions (page &e{page}&6/&e{pages}&6)'
+session-command-row: '&7#&e{id}&7 | &e{name}&7 | Updated &e{updated}&7'
 log-cache-unreported: AI prompt cache usage was not reported.
 log-cache-hit: AI prompt cache hit (field {field}, hit tokens {hit}, miss tokens {miss}).
 log-cache-miss: AI prompt cache miss (field {field}, hit tokens {hit}, miss tokens
   {miss}).
-gui-session-rename: Rename session
-gui-session-rename-input: Enter the new session name.
+gui-session-rename: '&bRename session'
+gui-session-rename-input: '&eEnter the new session name.'
 help-menu: '&a/ai &7- Open the main menu (alias: /askai)'
 help-admin-menu: '&a/ai &7- Open the menu to manage Public AI and console sessions'
 help-session-menu: '&a/ai session &7- Open private session management'
@@ -252,9 +252,9 @@ help-session-rename: '&a/ai session rename <number> <name> &7- Rename a session'
 help-session-delete: '&a/ai session delete <number> &7- Confirm deletion of a session'
 help-session-view: '&a/ai session view <number> &7- View conversation history'
 help-session-clear: '&c/ai session clear &7- Confirm clearing all private history'
-help-console-chat: /ai chat <group> <option> <message>
+help-console-chat: '&e/ai chat <group> <option> <message>'
 help-console-clear: '&c/ai clear &7- Clear console session history'
-help-points-no-economy: '&7Points remaining: {free}'
+help-points-no-economy: '&7Points remaining: &e{free}&7'
 log-token-unreported: AI token usage was not reported. Statistics are incomplete.
 log-token-not-reported: not reported
 log-token-complete: complete
@@ -266,12 +266,12 @@ log-provider-unsupported-state: The AI returned an unsupported completion state.
   provider's reason is retained in the response.
 log-provider-invalid-response: The AI provider returned an invalid response of length
   {length}.
-api-response-status: 'AI response status: {status}'
-stream-stop-success: Stopped your private AI request.
-stream-stop-idle: There is no private AI request running.
-help-stop: /ai stop - Stop your private AI request
-configuration-changed: Configuration changed; please select again.
-session-internal-id: 'Internal ID: {id}'
-help-session-internal-id: '/ai session open|view|delete --id <internal-ID>; /ai session rename --id <internal-ID> <name> (own sessions only)'
-help-admin-session-view: '/ai admin session view --id <internal-ID> [page] - Read-only review across owners'
-session-review-header: 'Read-only review | Scope: {scope} | Identity: {owner} | Display number: #{number} | Internal ID: {id} | Title: {name} | Created: {created} | Updated: {updated} | Page {page}/{pages}'
+api-response-status: '&7AI response status: &e{status}&7'
+stream-stop-success: '&aStopped your private AI request.'
+stream-stop-idle: '&eThere is no private AI request running.'
+help-stop: '&e/ai stop &7- Stop your private AI request'
+configuration-changed: '&eConfiguration changed; please select again.'
+session-internal-id: '&7Internal ID: &e{id}&7'
+help-session-internal-id: '&e/ai session open|view|delete --id <internal-ID>; /ai session rename --id <internal-ID> <name> (own sessions only)'
+help-admin-session-view: '&b/ai admin session view --id <internal-ID> [page] - Read-only review across owners'
+session-review-header: '&7Read-only review | Scope: &e{scope}&7 | Identity: &e{owner}&7 | Display number: #&e{number}&7 | Internal ID: &e{id}&7 | Title: &e{name}&7 | Created: &e{created}&7 | Updated: &e{updated}&7 | Page &e{page}&7/&e{pages}&7'

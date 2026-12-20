@@ -44,7 +44,8 @@ class SessionLocatorTest {
                 assertFalse(yaml.getString("help-session-" + action).contains("<ID>"));
                 assertFalse(yaml.getString("help-session-" + action).contains("--id"));
             }
-            assertTrue(yaml.getString("session-command-row").startsWith("#{id}"));
+            assertTrue(org.bukkit.ChatColor.stripColor(org.bukkit.ChatColor.translateAlternateColorCodes('&',
+                    yaml.getString("session-command-row"))).startsWith("#{id}"));
             assertTrue(yaml.getString("help-session-internal-id").contains("--id"));
             assertTrue(yaml.getString("help-admin-session-view").contains("/ai admin session view --id"));
             assertTrue(yaml.getString("session-review-header").contains("{owner}"));
