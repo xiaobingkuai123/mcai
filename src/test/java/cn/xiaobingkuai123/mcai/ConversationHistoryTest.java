@@ -52,8 +52,8 @@ class ConversationHistoryTest {
     @Test void fullDatabaseRestorationRejectsAccumulateAfterSlidingAndLoweredLimit(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) {
         var owner=ConversationOwner.console();
         try(var sessions=new ConversationRepository(new java.io.File(directory.toFile(), "sessions.db"), 5000, 100, ignoredOwner -> java.util.concurrent.CompletableFuture.completedFuture(1))) {
-            long id=sessions.getActiveConversation(owner).join().id();
-            for(int i=0;i<4;i++)sessions.appendRound(owner,id,List.of(new ConversationHistory.Message("user","q"+i,i),new ConversationHistory.Message("assistant","a"+i,i)),"c","m", () -> true, null).join();
+            SessionStamp id=sessions.getActiveConversation(owner).join().stamp();
+            for(int i=0;i<4;i++)sessions.appendRound(id,List.of(new ConversationHistory.Message("user","q"+i,i),new ConversationHistory.Message("assistant","a"+i,i)),"c","m", () -> true, null).join();
             var full=sessions.loadActiveSession(owner).join();
             var sliding=new PrivateConversationPolicy(ConversationHistory.Mode.SLIDING,1);
             assertEquals(1,sliding.restore(full.messages()).roundCount());
@@ -62,10 +62,10 @@ class ConversationHistoryTest {
                 var accumulate=new PrivateConversationPolicy(ConversationHistory.Mode.ACCUMULATE,limit);
                 assertFalse(accumulate.restore(full.messages()).canAddRound());
                 assertFalse(accumulate.restore(sessions.loadActiveSession(owner).join().messages()).canAddRound());
-                sessions.setActiveConversation(owner,id).join();
+                sessions.setActiveConversation(id).join();
                 assertFalse(accumulate.restore(sessions.loadActiveSession(owner).join().messages()).canAddRound());
             }
-            assertEquals(8,sessions.loadMessages(owner,id).join().size());
+            assertEquals(8,sessions.loadMessages(id).join().size());
             assertTrue(new PrivateConversationPolicy(ConversationHistory.Mode.SLIDING,0).restore(full.messages()).canAddRound());
         }
     }
@@ -73,7 +73,7 @@ class ConversationHistoryTest {
     private static McAI isolatedPlugin() throws Exception {
         var field=sun.misc.Unsafe.class.getDeclaredField("theUnsafe"); field.setAccessible(true);
         var plugin=(McAI)((sun.misc.Unsafe)field.get(null)).allocateInstance(McAI.class);
-        for(String name:List.of("playerHistoryLocks","playerHistoryGenerations","activePlayerRequests","activeStreamOutputs","activeSessionIds")) {
+        for(String name:List.of("playerHistoryLocks","playerHistoryGenerations","activePlayerRequests","activeStreamOutputs")) {
             var f=McAI.class.getDeclaredField(name); f.setAccessible(true); f.set(plugin,new java.util.concurrent.ConcurrentHashMap<>());
         }
         var candidate=McAI.class.getDeclaredField("candidateConfiguration"); candidate.setAccessible(true); candidate.set(plugin,new ThreadLocal<>());
@@ -90,17 +90,14 @@ class ConversationHistoryTest {
             plugin.sessions = sessions;
             var oldSession = sessions.getActiveConversation(owner).join();
             var otherSession = sessions.getActiveConversation(otherOwner).join();
-            plugin.activeSessionIds.put(id, oldSession.id());
-            plugin.activeSessionIds.put(other, otherSession.id());
             Object old = new Object(), current = new Object();
             plugin.activePlayerRequests.put(id, old);
             plugin.activePlayerRequests.put(other, current);
             plugin.clearPlayerHistory(id);
             assertEquals(1, plugin.playerHistoryGeneration(id));
             assertNull(plugin.activePlayerRequests.get(id));
-            assertNull(plugin.activeSessionIds.get(id));
-            assertEquals(1, sessions.getActiveConversation(owner).join().historyNo());
-            assertNotEquals(oldSession.id(), sessions.getActiveConversation(owner).join().id());
+            assertEquals(1, sessions.getActiveConversation(owner).join().sessionNo());
+            assertNotEquals(oldSession.stamp(), sessions.getActiveConversation(owner).join().stamp());
             assertEquals(otherSession, sessions.getActiveConversation(otherOwner).join());
             assertSame(current, plugin.activePlayerRequests.get(other));
             plugin.activePlayerRequests.put(id, current);

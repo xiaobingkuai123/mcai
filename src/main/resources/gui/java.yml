@@ -16,10 +16,32 @@ defaults:
     material: GRAY_STAINED_GLASS_PANE
     name: 'text: '
   empty-text: lang:gui-session-empty
-  # 最少箱子行数。范围为 2～6，且不大于 max-rows。
-  min-rows: 3
-  # 最多箱子行数，范围为 3～6；上下边框和导航占两行，每个内容行最多 7 项。
-  max-rows: 6
+  # menus.<菜单>.layout 只覆盖指定字段；同层 rows.min/max 优先于旧 min-rows/max-rows。
+  layout:
+    # AUTO 在 min～max 内选能容纳本页的最小高度；FIXED 只用 fixed。均为 1～6，min ≤ max。
+    rows: {mode: AUTO, min: 3, max: 6, fixed: 5}
+    # ROW 逐行，COLUMN 逐列，CENTER_OUT 在对齐后的排列行内从中间（偶数取左中）向两侧展开。
+    # order 只决定填放顺序，不会让箱子整体居中；内容位置由 alignment 决定。
+    # 推荐居中组合：CENTER_OUT，水平和垂直均设为 CENTER，不满行独立对齐，横向间距 1、纵向 0。
+    order: ROW
+    alignment:
+      # 水平 LEFT/CENTER/RIGHT，垂直 TOP/CENTER/BOTTOM；不能平分时偏左、上。
+      horizontal: LEFT
+      vertical: TOP
+      # 不满一行（COLUMN 为列）独立对齐；关闭时沿用满行起点。
+      align-incomplete-lines: true
+    # horizontal / vertical 为按钮间预留的空槽数：0 紧凑、1 隔一格、2 隔两格。
+    # 行内按固定网格步长排列，遇固定或保留槽位可跳过网格位置，导致每页容量减少；不会遍历所有满足最小间距的空槽。
+    # 行间可增加间隔绕开障碍；COLUMN 模式按列内、列间理解。
+    spacing: {horizontal: 0, vertical: 0}
+    # 上下 0～5，左右 0～8，必须留下内容空间。底边为 0 时导航仍保留位置。
+    padding: {top: 1, bottom: 1, left: 1, right: 1}
+    # 默认末页与满页同高。实际容量为 page-size 与可放按钮数中较小者。
+    stable-page-height: true
+    # 已有按钮 ID → 从 0 开始的绝对槽位（小于行数×9，不可重复）。例如 main 下 {chat: 10, back: 40}。
+    # 固定项每页显示，不计分页；已知但隐藏的按钮仍留空。全局默认仅作用于包含该 ID 的菜单；未知 ID 拒绝加载。
+    # sessions-book-volumes 可用 session-entry 固定当前分卷入口；动态会话和消息数据行不支持固定。
+    fixed-slots: {}
   # 默认 Bukkit Material。按钮还可覆盖 name、lore、amount、custom-model-data 和 glow。
   # lore 为文本列表，含换行的 {description} 会展开为多行。
   material: PAPER
@@ -38,6 +60,10 @@ defaults:
 menus:
   # 主菜单按钮；buttons 中的键对应现有操作，添加显示项不会注册新命令。
   main:
+    layout:
+      rows: {mode: AUTO, min: 3, max: 6}
+      alignment: {horizontal: CENTER, vertical: CENTER}
+      spacing: {horizontal: 1}
     # 菜单标题，支持 lang: 和 text: 前缀。
     title: lang:gui-main-title
     page-size: 28
@@ -59,6 +85,7 @@ menus:
     direct-groups: false
   # AI 组列表的显示设置。
   groups:
+    layout: {alignment: {horizontal: CENTER}, spacing: {horizontal: 1}}
     material: BOOK
     title: text:AI 组 {page}/{pages}
     # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
@@ -67,6 +94,7 @@ menus:
     - '{description}'
   # 组选项列表的显示设置。
   options:
+    layout: {alignment: {horizontal: CENTER}, spacing: {horizontal: 1}}
     material: ENCHANTED_BOOK
     # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
     page-size: 28
@@ -82,6 +110,7 @@ menus:
     buttons: {}
   # 会话详情的显示设置。
   sessions-detail:
+    layout: {order: CENTER_OUT, alignment: {horizontal: CENTER}}
     # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
     page-size: 28
     buttons: {}
@@ -102,6 +131,7 @@ menus:
     buttons: {}
   # 清空确认的显示设置。
   clear-confirm:
+    layout: {rows: {mode: FIXED, fixed: 3}, alignment: {horizontal: CENTER}, spacing: {horizontal: 1}}
     # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
     page-size: 28
     buttons: {}
@@ -112,11 +142,13 @@ menus:
     buttons: {}
   # 积分购买的显示设置。
   purchase:
+    layout: {alignment: {horizontal: CENTER}, spacing: {horizontal: 1}}
     # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
     page-size: 28
     buttons: {}
   # 购买确认的显示设置。
   purchase-confirm:
+    layout: {rows: {mode: FIXED, fixed: 3}, alignment: {horizontal: CENTER}, spacing: {horizontal: 1}}
     # 每页内容数量上限，必须大于 0；实际容量还受 max-rows 限制，导航不占内容容量。
     page-size: 28
     buttons: {}
@@ -125,6 +157,7 @@ menus:
     page-size: 28
     buttons: {}
   sessions-delete-confirm:
+    layout: {order: ROW, alignment: {horizontal: CENTER}, spacing: {horizontal: 1}}
     page-size: 28
     buttons: {}
   sessions-clear-confirm:

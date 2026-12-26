@@ -111,12 +111,19 @@ final class RuntimeConfiguration {
     final List<Plan> plans;
     final String defaultPlan;
     final YamlConfiguration javaGui, bedrockGui;
+    final GuiSelection guiSelection;
+    private final Map<String,ChestLayout> layouts;
+    ChestLayout layout(String menu) {
+        return layouts.getOrDefault(menu,layouts.get(menu.startsWith("options-")?"options":""));
+    }
     final MenuPresentationCache javaMenus, bedrockMenus;
 
     private RuntimeConfiguration(long version, Map<String,Connection> connections, Map<String,Group> groups,
-            Map<String,Option> options, List<Plan> plans, String defaultPlan, YamlConfiguration javaGui, YamlConfiguration bedrockGui) {
+            Map<String,Option> options, List<Plan> plans, String defaultPlan, YamlConfiguration javaGui, YamlConfiguration bedrockGui, ConfigurationSection groupDefinitions) {
         this.version=version; this.connections=ordered(connections); this.groups=ordered(groups); this.options=ordered(options);
         this.plans=List.copyOf(plans); this.defaultPlan=defaultPlan; this.javaGui=javaGui; this.bedrockGui=bedrockGui;
+        this.layouts=ChestConfig.load(javaGui,groupDefinitions,this.plans);
+        this.guiSelection=GuiSelection.parse(bedrockGui);
         this.javaMenus=new MenuPresentationCache(javaGui); this.bedrockMenus=new MenuPresentationCache(bedrockGui);
         javaMenus.registerGroups(this.groups);bedrockMenus.registerGroups(this.groups);
     }
@@ -212,7 +219,7 @@ final class RuntimeConfiguration {
         plans.sort(Comparator.comparingInt(Plan::priority).reversed());
         var javaGui=load(folder,"gui/java.yml"); var bedrockGui=load(folder,"gui/bedrock.yml");
         validateGui(javaGui,false);validateGui(bedrockGui,true);
-        return new RuntimeConfiguration(generation,connections,groups,options,plans,fallback,javaGui,bedrockGui);
+        return new RuntimeConfiguration(generation,connections,groups,options,plans,fallback,javaGui,bedrockGui,groupRoot);
     }
     static Connection readConnection(String key, ConfigurationSection s) {
         id(key,"config.yml:ai.adapters."+key);
@@ -243,18 +250,20 @@ final class RuntimeConfiguration {
         var sounds=config.getConfigurationSection("sounds");if(sounds!=null)validateAppearance(sounds,true,"config.yml");
     }
     private static void validateGui(ConfigurationSection gui,boolean bedrock) {
-        validateAppearance(gui,bedrock,bedrock?"gui/bedrock.yml":"gui/java.yml");
-        var menus=gui.getConfigurationSection("menus");if(menus==null)throw error(bedrock?"gui/bedrock.yml:menus":"gui/java.yml:menus","missing menus");
-        for(String key:menus.getKeys(false)) {
-            var menu=section(menus,key);int page=menu.getInt("page-size",bedrock?8:28);
-            if(page<0||!bedrock&&page==0)throw error((bedrock?"gui/bedrock.yml:":"gui/java.yml:")+menu.getCurrentPath()+".page-size","invalid capacity");
-            if(!bedrock)MenuLayout.layout(0,0,menu.getInt("min-rows",gui.getInt("defaults.min-rows",3)),menu.getInt("max-rows",gui.getInt("defaults.max-rows",6)),page);
-        }
+        String file=bedrock?"gui/bedrock.yml":"gui/java.yml";
+        var menus=gui.getConfigurationSection("menus");
+        if(menus==null)throw error(file+":menus","expected mapping");
+        if(gui.contains("defaults")&&!gui.isConfigurationSection("defaults"))throw error(file+":defaults","expected mapping");
+        for(String key:menus.getKeys(false))if(!menus.isConfigurationSection(key))throw error(file+":menus."+key,"expected mapping");
+        validateAppearance(gui,bedrock,file);
     }
     private static void validateAppearance(ConfigurationSection section,boolean bedrock,String file) {
         for(String key:section.getKeys(false)) {
             Object value=section.get(key);String path=file+":"+section.getCurrentPath()+(section.getCurrentPath().isEmpty()?"":".")+key;
-            if(value instanceof ConfigurationSection child){validateAppearance(child,bedrock,file);continue;}
+            if(key.equals("page-size")&&file.startsWith("gui/")&&(!(value instanceof Integer n)||n<(bedrock?0:1)))
+                throw error(path,bedrock?"expected nonnegative integer (0 disables pagination)":"expected positive integer");
+            if(Set.of("glow","show-close","direct-groups","enabled").contains(key)&&!(value instanceof Boolean))throw error(path,"expected boolean");
+            if(value instanceof ConfigurationSection child){if(!key.equals("layout"))validateAppearance(child,bedrock,file);continue;}
             if(key.equals("material")&&!bedrock) {
                 if(!(value instanceof String))throw error(path,"expected material name");
                 var material=org.bukkit.Material.matchMaterial((String)value);
@@ -274,7 +283,6 @@ final class RuntimeConfiguration {
             if(key.equals("lore")&&(!(value instanceof List<?> list)||list.stream().anyMatch(item->!(item instanceof String))))throw error(path,"expected string list");
             if(Set.of("page-size","min-rows","max-rows","amount","custom-model-data").contains(key)&&!(value instanceof Integer))throw error(path,"expected integer");
             if(key.equals("amount")&&value instanceof Integer n&&(n<1||n>64))throw error(path,"expected 1..64");
-            if(Set.of("glow","show-close","direct-groups","enabled").contains(key)&&!(value instanceof Boolean))throw error(path,"expected boolean");
             if(key.equals("sound")) {
                 try{org.bukkit.Sound.valueOf(String.valueOf(value));}catch(IllegalArgumentException invalid){throw error(path,"unknown sound");}
             }

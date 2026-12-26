@@ -18,11 +18,6 @@ permissions:
     default: true
   mcai.admin:
     default: op
-    children:
-      mcai.admin.session.view: true
-  mcai.admin.session.view:
-    description: Read-only global session review by internal ID
-    default: op
   mcai.group.vip:
     default: false
   mcai.group.admin:

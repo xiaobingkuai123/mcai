@@ -21,9 +21,6 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
             sender.sendMessage(plugin.languages().get(sender, "command-block-denied"));
             return true;
         }
-        if (args.length > 0 && args[0].equalsIgnoreCase("admin")) {
-            new AdminSessionReview(plugin).command(sender, args); return true;
-        }
         if(args.length==2 && args[0].equalsIgnoreCase("plan") && isPublicAdmin(sender)) {
             Player target=Bukkit.getPlayer(args[1]);
             if(target==null){sender.sendMessage(plugin.languages().get(sender,"player-not-found","player",args[1]));return true;}
@@ -42,7 +39,9 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
             return true;
         }
         if (args.length > 0 && args[0].equalsIgnoreCase("session")) {
-            if (sender instanceof Player player && player.hasPermission("mcai.use")) {
+            if (AdminSessionCommands.handles(sender, args)) {
+                new AdminSessionCommands(plugin).command(sender, args);
+            } else if (sender instanceof Player player && player.hasPermission("mcai.use")) {
                 new SessionMenus(plugin, player, ConversationOwner.player(player.getUniqueId())).command(args);
             } else sender.sendMessage(plugin.languages().get(sender, "no-permission"));
             return true;
@@ -248,13 +247,12 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
             sender.sendMessage(lang.get("help-take"));
             sender.sendMessage(lang.get("help-reload"));
         }
-        if (sender.hasPermission("mcai.admin")) sender.sendMessage(lang.get("help-session-internal-id"));
-        if (AdminSessionReview.authorized(sender)) sender.sendMessage(lang.get("help-admin-session-view"));
+        if (admin) AdminSessionCommands.help(plugin, sender);
         sender.sendMessage(lang.get("help-help"));
     }
 
     private void openMainMenu(Player player) {
-        if (!plugin.isFloodgateEnabled() || !plugin.isBedrockPlayer(player)) plugin.sounds().playMenuOpen(player);
+
         GroupMenus.main(plugin, player);
     }
 
@@ -286,20 +284,23 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
-        if (args.length >= 2 && args[0].equalsIgnoreCase("admin")) return new AdminSessionReview(plugin).complete(sender, args);
         boolean privateAccess = sender instanceof Player player && player.hasPermission("mcai.use");
         if (args.length >= 2 && args[0].equalsIgnoreCase("session")) {
-            if (!privateAccess) return List.of();
-            Player player = (Player) sender;
-            return new SessionMenus(plugin, player, ConversationOwner.player(player.getUniqueId())).completeCommand(args);
+            var choices = new LinkedHashSet<String>();
+            if (privateAccess) {
+                Player player = (Player) sender;
+                choices.addAll(new SessionMenus(plugin, player, ConversationOwner.player(player.getUniqueId())).completeCommand(args));
+            }
+            if (isPublicAdmin(sender)) choices.addAll(AdminSessionCommands.complete(args));
+            return List.copyOf(choices);
         }
         List<String> suggestions = new ArrayList<>();
         if (args.length == 1) {
             String prefix = args[0].toLowerCase();
-            for (String s : new String[]{"public", "chat", "buy", "give", "take", "clear", "reload", "help", "session", "stop", "admin"}) {
-                if (s.equals("admin") && !AdminSessionReview.authorized(sender)) continue;
+            for (String s : new String[]{"public", "chat", "buy", "give", "take", "clear", "reload", "help", "session", "stop"}) {
+                if (s.equals("session") && !privateAccess && !isPublicAdmin(sender)) continue;
                 if ((s.equals("give") || s.equals("take") || s.equals("reload")) && !isPublicAdmin(sender)) continue;
-                if ((s.equals("session") || s.equals("stop")) && !privateAccess) continue;
+                if (s.equals("stop") && !privateAccess) continue;
                 if (s.equals("buy") && (!privateAccess || !economyManager.isPointPurchaseAvailable())) continue;
                 if (s.startsWith(prefix)) suggestions.add(s);
             }

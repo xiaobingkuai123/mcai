@@ -125,7 +125,6 @@ public class ChatManager {
                 try {
                     ConversationOwner owner = ConversationOwner.player(playerId);
                     ConversationRepository.Session session = plugin.sessions.loadActiveSession(owner).join();
-                    long sessionId = session.ref().id();
                     ConversationHistory memory = policy.restore(session.messages());
                     if (!memory.canAddRound()) {
                         economyManager.refundPoints(charge, modeCostFinal);
@@ -140,12 +139,10 @@ public class ChatManager {
                     }
                     synchronized (plugin.playerHistoryLock(playerId)) {
                         ensureActive(playerId, requestToken);
-                        plugin.activeSessionIds.put(playerId, sessionId);
                     }
                     java.util.function.BooleanSupplier active = () -> plugin.isEnabled()
                             && plugin.activePlayerRequests.get(playerId) == requestToken
-                            && plugin.playerHistoryGeneration(playerId) == historyGeneration
-                            && Objects.equals(plugin.activeSessionIds.get(playerId), sessionId);
+                            && plugin.playerHistoryGeneration(playerId) == historyGeneration;
 
                     boolean nativeTitleRequested = ConversationTitleService.requestsNativeTitle(
                             titleSettings, session.ref(), configured.adapter());
@@ -165,7 +162,7 @@ public class ChatManager {
                     java.util.concurrent.CompletableFuture<Void> write;
                     synchronized (plugin.playerHistoryLock(playerId)) {
                         ensureActive(playerId, requestToken);
-                        write = plugin.sessions.appendRound(owner, sessionId, rows, configured.provider(), configured.model(), active, audit(configured,mode,charge.refundable));
+                        write = plugin.sessions.appendRound(session.ref().stamp(), rows, configured.provider(), configured.model(), active, audit(configured,mode,charge.refundable));
                     }
                     try {
                         write.join();
@@ -185,7 +182,7 @@ public class ChatManager {
                         ensureActive(playerId, requestToken);
                         memory.addRound(completedRound);
                     }
-                    title = claimTitle(owner, session.ref(), question, titleSettings);
+                    title = claimTitle(session.ref(), question, titleSettings);
                     generateTitle(title, titleSettings, configured, question, answer, nativeTitleRequested, response.generatedTitle(), generation);
                     titleScheduled = true;
                     String displayAnswer = answer;
@@ -357,6 +354,8 @@ public class ChatManager {
 
     private final java.util.concurrent.atomic.AtomicReference<Object> consoleRequest = new java.util.concurrent.atomic.AtomicReference<>();
 
+    boolean consoleBusy() { return consoleRequest.get() != null; }
+
     void invalidateConsoleRequest() {
         Object token = consoleRequest.getAndSet(null);
         if (token instanceof RequestLifecycle lifecycle) lifecycle.cancel();
@@ -409,9 +408,9 @@ public class ChatManager {
                         long now = System.currentTimeMillis();
                         var round = completedRound(replayScope(configured.connection(),configured.provider(),configured.model()), configured.adapter(), question, answer, response).stream()
                                 .map(message -> new ConversationHistory.Message(message, now)).toList();
-                        plugin.sessions.appendRound(owner, session.ref().id(), round,
+                        plugin.sessions.appendRound(session.ref().stamp(), round,
                                 configured.provider(), configured.model(), active,audit(configured,mode,0)).join();
-                        title = claimTitle(owner, session.ref(), question, titleSettings);
+                        title = claimTitle(session.ref(), question, titleSettings);
                         generateTitle(title, titleSettings, configured, question, answer, nativeTitleRequested, response.generatedTitle(), consoleGeneration);
                         titleScheduled = true;
                         if (active.getAsBoolean()) {
@@ -483,10 +482,10 @@ public class ChatManager {
                 new ApiAdapter.Message("assistant", answer, "text", null, normalized, protocol, response.providerMetadataJson()));
     }
 
-    private ConversationTitleService.Claim claimTitle(ConversationOwner owner, ConversationRef ref, String question,
+    private ConversationTitleService.Claim claimTitle(ConversationRef ref, String question,
             ConversationTitleService.Settings settings) {
         if (!ConversationTitleService.canGenerate(settings, ref)) return null;
-        return plugin.titles.claim(owner, ref.id(), question, settings.maxLength()).join();
+        return plugin.titles.claim(ref.stamp(), question, settings.maxLength()).join();
     }
 
     private void generateTitle(ConversationTitleService.Claim claim, ConversationTitleService.Settings settings,

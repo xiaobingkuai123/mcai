@@ -38,6 +38,7 @@ public class ChatInputListener implements Listener {
                     || message.equals("取消")) {
                 plugin.selectedChatMode.remove(player.getUniqueId());
                 plugin.inputVersions.remove(player.getUniqueId());
+                plugin.purchaseInputs.remove(player.getUniqueId());
 
                 player.sendMessage(plugin.languages().get(player, "prefix")
                         + plugin.languages().get(player, "buy".equals(inputType)

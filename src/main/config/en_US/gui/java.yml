@@ -16,10 +16,30 @@ defaults:
     material: GRAY_STAINED_GLASS_PANE
     name: 'text: '
   empty-text: lang:gui-session-empty
-  # Minimum chest rows, 2..6 and no greater than max-rows.
-  min-rows: 3
-  # Maximum chest rows, 3..6; borders/navigation reserve two rows and each content row holds at most 7 entries.
-  max-rows: 6
+  # Override individual fields under menus.<id>.layout. rows.min/max supersede local min-rows/max-rows.
+  layout:
+    # AUTO selects the smallest fitting height in min..max; FIXED uses fixed. All 1..6, min <= max.
+    rows: {mode: AUTO, min: 3, max: 6, fixed: 5}
+    # ROW fills rows, COLUMN fills columns, and CENTER_OUT starts at the middle of the aligned line (left middle for even widths).
+    # Order controls placement sequence, not centering in the chest; alignment controls the content position.
+    # To center content, try CENTER_OUT, CENTER on both axes, independent short-line alignment, and gaps of 1 horizontal / 0 vertical.
+    order: ROW
+    # LEFT/CENTER/RIGHT and TOP/CENTER/BOTTOM. Center rounds down; align short rows/columns independently.
+    alignment: {horizontal: LEFT, vertical: TOP, align-incomplete-lines: true}
+    # horizontal / vertical count empty slots between buttons: 0 is compact, 1 leaves one slot, 2 leaves two.
+    # A fixed grid stride within each row can skip positions around fixed or reserved slots and reduce page capacity.
+    # Not every free slot that meets the minimum gap is used. Gaps between rows may grow to avoid obstacles.
+    # In COLUMN mode, read these rules as within and between columns.
+    spacing: {horizontal: 0, vertical: 0}
+    # Top/bottom 0..5, sides 0..8. Leave room for content; navigation is always protected.
+    padding: {top: 1, bottom: 1, left: 1, right: 1}
+    # Keep the last page as tall as a full page. page-size caps physical capacity.
+    stable-page-height: true
+    # Existing IDs only, unique zero-based slots below rows*9. Example for main: {chat: 10, back: 40}.
+    # Fixed entries appear on each page without counting toward pagination. Known hidden buttons still reserve space.
+    # Defaults apply only to menus with that ID; unknown IDs are rejected.
+    # sessions-book-volumes supports session-entry for the current volume; dynamic session and message rows cannot be fixed.
+    fixed-slots: {}
   # Default Bukkit Material. Buttons may also override name, lore, amount, custom-model-data and glow.
   # lore is a text list; multiline {description} expands into separate lore lines.
   material: PAPER
@@ -38,6 +58,10 @@ defaults:
 menus:
   # Main menu buttons; keys in buttons refer to existing actions. Adding presentation entries does not register new commands.
   main:
+    layout:
+      rows: {mode: AUTO, min: 3, max: 6}
+      alignment: {horizontal: CENTER, vertical: CENTER}
+      spacing: {horizontal: 1}
     # Menu title, supporting lang: and text: prefixes.
     title: lang:gui-main-title
     page-size: 28
@@ -59,6 +83,7 @@ menus:
     direct-groups: false
   # AI group list presentation.
   groups:
+    layout: {alignment: {horizontal: CENTER}, spacing: {horizontal: 1}}
     material: BOOK
     title: text:AI groups {page}/{pages}
     # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
@@ -67,6 +92,7 @@ menus:
     - '{description}'
   # Group option list presentation.
   options:
+    layout: {alignment: {horizontal: CENTER}, spacing: {horizontal: 1}}
     material: ENCHANTED_BOOK
     # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
     page-size: 28
@@ -82,6 +108,7 @@ menus:
     buttons: {}
   # Session details presentation.
   sessions-detail:
+    layout: {order: CENTER_OUT, alignment: {horizontal: CENTER}}
     # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
     page-size: 28
     buttons: {}
@@ -102,6 +129,7 @@ menus:
     buttons: {}
   # Clear confirmation presentation.
   clear-confirm:
+    layout: {rows: {mode: FIXED, fixed: 3}, alignment: {horizontal: CENTER}, spacing: {horizontal: 1}}
     # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
     page-size: 28
     buttons: {}
@@ -112,11 +140,13 @@ menus:
     buttons: {}
   # Point purchase presentation.
   purchase:
+    layout: {alignment: {horizontal: CENTER}, spacing: {horizontal: 1}}
     # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
     page-size: 28
     buttons: {}
   # Purchase confirmation presentation.
   purchase-confirm:
+    layout: {rows: {mode: FIXED, fixed: 3}, alignment: {horizontal: CENTER}, spacing: {horizontal: 1}}
     # Maximum content entries per page, greater than 0; max-rows also limits capacity. Navigation does not consume content slots.
     page-size: 28
     buttons: {}
@@ -125,6 +155,7 @@ menus:
     page-size: 28
     buttons: {}
   sessions-delete-confirm:
+    layout: {order: ROW, alignment: {horizontal: CENTER}, spacing: {horizontal: 1}}
     page-size: 28
     buttons: {}
   sessions-clear-confirm:

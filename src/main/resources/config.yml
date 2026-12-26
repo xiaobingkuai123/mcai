@@ -4,7 +4,7 @@
 # Paper / Folia 服务器的私人及公共 AI 对话插件。
 # 连接与全局设置在此维护；模型选项见 groups.yml，玩家方案见 permissions.yml。
 # 首次安装只在空配置目录生成整套五份文件；已有文件不会被自动覆盖。
-# 修改前备份 sessions.db 与 dayuse.yml；不要通过删除数据文件来更新配置。
+# 修改前备份 conversations.db 与 dayuse.yml；不要通过删除数据文件来更新配置。
 #
 # 项目：https://github.com/xiaobingkuai123/mcai
 # --------------------------------
@@ -82,7 +82,7 @@ ai:
     database:
       # SQLite 文件路径，相对于插件数据目录，必须位于该目录内。
       # 数据库在插件启动时打开；修改此项或下方等待时间后请重启服务器。
-      file: sessions.db
+      file: conversations.db
       # SQLite 遇到锁占用时的等待时间，单位为毫秒。
       busy-timeout-ms: 5000
     title:

@@ -22,13 +22,13 @@ class ConversationTitleServiceTest {
     @Test void closeFinalizesAnOutstandingClaimWithoutHttp() {
         var owner = ConversationOwner.console();
         try (var sessions = new ConversationRepository(new java.io.File(data.toFile(), "sessions.db"), 5000, 100, ignoredOwner -> java.util.concurrent.CompletableFuture.completedFuture(1))) {
-            long id = sessions.getActiveConversation(owner).join().id();
+            SessionStamp id = sessions.getActiveConversation(owner).join().stamp();
             try (var titles = new ConversationTitleService(sessions,
                     Logger.getLogger(getClass().getName()))) {
-                assertNotNull(titles.claim(owner, id, "  first\n message ", 28).join());
-                assertNull(titles.claim(owner, id, "second", 28).join());
+                assertNotNull(titles.claim(id, "  first\n message ", 28).join());
+                assertNull(titles.claim(id, "second", 28).join());
             }
-            var ref = sessions.getConversation(owner, id).join();
+            var ref = sessions.getConversation(id).join();
             assertEquals("FALLBACK", ref.titleStatus());
             assertEquals("first message", ref.title());
         }
@@ -61,8 +61,8 @@ class ConversationTitleServiceTest {
                 var captured = new CompletableFuture<Wire>();
                 var server = serve(200, "application/json", ex.json(), captured);
                 try {
-                    long id = sessions.createConversation(owner).join().id();
-                    var claim = titles.claim(owner, id, "Question", 12).join();
+                    SessionStamp id = sessions.createConversation(owner).join().stamp();
+                    var claim = titles.claim(id, "Question", 12).join();
                     titles.generate(claim, new ConversationTitleService.Settings(ConversationTitleService.Mode.SAME_MODEL, 12, 100, null, null, java.util.Map.of()),
                             new ConversationTitleService.Target(ex.provider(), ex.adapter(), url(server), "test-key", ex.model(), null),
                             "Question", "Answer", false, null, http);
@@ -155,8 +155,8 @@ class ConversationTitleServiceTest {
                     assertEquals(AiStreamClient.EventType.FINAL_ANSWER, visible.getFirst().type());
                 }
                 var owner = ConversationOwner.console();
-                long id = sessions.createConversation(owner).join().id();
-                var claim = titles.claim(owner, id, "Question", 5).join();
+                SessionStamp id = sessions.createConversation(owner).join().stamp();
+                var claim = titles.claim(id, "Question", 5).join();
                 titles.generate(claim, new ConversationTitleService.Settings(ConversationTitleService.Mode.SAME_MODEL, 5, 20, null, null, java.util.Map.of()),
                         new ConversationTitleService.Target("deepseek", adapter, url(server), "test-key", "deepseek-v4-pro", null),
                         "Question", response.content(), true, response.generatedTitle(), (HttpClient) null);
@@ -174,8 +174,8 @@ class ConversationTitleServiceTest {
                 var messages = List.of(new ConversationHistory.Message("user", "Question", 1),
                         new ConversationHistory.Message(new ApiAdapter.Message("assistant", "Answer", "text", null,
                                 "deepseek", adapter.protocolId(), response.providerMetadataJson()), 2));
-                sessions.appendRound(owner, id, messages, "deepseek", "deepseek-v4-pro", () -> true, null).join();
-                assertEquals(messages, sessions.loadMessages(owner, id).join());
+                sessions.appendRound(id, messages, "deepseek", "deepseek-v4-pro", () -> true, null).join();
+                assertEquals(messages, sessions.loadMessages(id).join());
             } finally { server.stop(0); }
         }
     }
@@ -187,16 +187,16 @@ class ConversationTitleServiceTest {
             for (String body : List.of("", "{", chat("   ", false), "HTTP error")) {
                 var server = serve(body.equals("HTTP error") ? 503 : 200, "application/json", body, new CompletableFuture<>());
                 try {
-                    long id = sessions.createConversation(owner).join().id();
+                    SessionStamp id = sessions.createConversation(owner).join().stamp();
                     var round = List.of(new ConversationHistory.Message("user", "Original question", 1),
                             new ConversationHistory.Message("assistant", "Original answer", 2));
-                    sessions.appendRound(owner, id, round, "openai", "gpt-4o-mini", () -> true, null).join();
-                    var claim = titles.claim(owner, id, "Original question", 28).join();
+                    sessions.appendRound(id, round, "openai", "gpt-4o-mini", () -> true, null).join();
+                    var claim = titles.claim(id, "Original question", 28).join();
                     titles.generate(claim, new ConversationTitleService.Settings(ConversationTitleService.Mode.SAME_MODEL, 28, 20, null, null, java.util.Map.of()),
                             new ConversationTitleService.Target("openai", new OpenAIAdapter(5), url(server), "test-key", "gpt-4o-mini", null),
                             "Original question", "Original answer", false, null, http);
                     assertEquals("Original question", finished(sessions, owner, id, "FALLBACK").title());
-                    assertEquals(round, sessions.loadMessages(owner, id).join());
+                    assertEquals(round, sessions.loadMessages(id).join());
                 } finally { server.stop(0); }
             }
         }
@@ -218,7 +218,7 @@ class ConversationTitleServiceTest {
             assertFalse(disabled.enabled());
             var untouched = sessions.createConversation(owner).join();
             titles.generate(null, disabled, current, "Question", "Answer", true, "Ignored", (HttpClient) null);
-            assertEquals("NOT_STARTED", sessions.getConversation(owner, untouched.id()).join().titleStatus());
+            assertEquals("NOT_STARTED", sessions.getConversation(untouched.stamp()).join().titleStatus());
             assertFalse(captured.isDone());
 
             config.set(mode, "connection");
@@ -234,13 +234,13 @@ class ConversationTitleServiceTest {
             var connection = RuntimeConfiguration.readConnection("custom-titles",
                     RuntimeConfiguration.section(config, "ai.adapters.custom-titles"));
             var settings = ConversationTitleService.Settings.read(config, java.util.Map.of("custom-titles", connection));
-            var claim = titles.claim(owner, untouched.id(), "Question", settings.maxLength()).join();
+            var claim = titles.claim(untouched.stamp(), "Question", settings.maxLength()).join();
             titles.generate(claim, settings, current, "Question", "Answer", false, null, http);
             var request = captured.get(5, TimeUnit.SECONDS);
             checkWire(request, "/chat/completions", "Authorization");
             assertEquals("title-model", request.body().get("model").getAsString());
             assertFalse(request.body().has("title"));
-            assertEquals("Generated", finished(sessions, owner, untouched.id(), "READY").title());
+            assertEquals("Generated", finished(sessions, owner, untouched.stamp(), "READY").title());
         } finally { server.stop(0); }
     }
 
@@ -256,19 +256,19 @@ class ConversationTitleServiceTest {
                     for (String missing : java.util.Arrays.asList(null, "   ", "***")) {
                         var ref = sessions.deleteAllConversations(owner).join();
                         assertTrue(ConversationTitleService.requestsNativeTitle(settings, ref, adapter));
-                        var claim = titles.claim(owner, ref.id(), "First question", 28).join();
+                        var claim = titles.claim(ref.stamp(), "First question", 28).join();
                         titles.generate(claim, settings, target, "First question", "Answer", true, missing, (HttpClient) null);
-                        var saved = finished(sessions, owner, ref.id(), "FALLBACK");
+                        var saved = finished(sessions, owner, ref.stamp(), "FALLBACK");
                         assertEquals("First question", saved.title());
                         assertFalse(ConversationTitleService.requestsNativeTitle(settings, saved, adapter));
-                        assertNull(titles.claim(owner, ref.id(), "Second question", 28).join());
+                        assertNull(titles.claim(ref.stamp(), "Second question", 28).join());
                     }
                     var ref = sessions.deleteAllConversations(owner).join();
-                    var claim = titles.claim(owner, ref.id(), "Question", 28).join();
-                    var renamed = sessions.renameConversation(owner, ref.id(), "My title").join();
+                    var claim = titles.claim(ref.stamp(), "Question", 28).join();
+                    var renamed = sessions.renameConversation(ref.stamp(), "My title").join();
                     titles.generate(claim, settings, target, "Question", "Answer", true, "Automatic title", (HttpClient) null);
                     assertFalse(ConversationTitleService.requestsNativeTitle(settings, renamed, adapter));
-                    assertEquals("My title", sessions.getConversation(owner, ref.id()).join().title());
+                    assertEquals("My title", sessions.getConversation(ref.stamp()).join().title());
                 }
             }
         }
@@ -322,11 +322,11 @@ class ConversationTitleServiceTest {
         return "http://127.0.0.1:" + server.getAddress().getPort();
     }
 
-    static ConversationRef finished(ConversationRepository db, ConversationOwner owner, long id, String status) throws Exception {
+    static ConversationRef finished(ConversationRepository db, ConversationOwner owner, SessionStamp id, String status) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         ConversationRef ref;
         do {
-            ref = db.getConversation(owner, id).join();
+            ref = db.getConversation(id).join();
             if (!ref.titleStatus().equals("GENERATING")) break;
             Thread.sleep(20);
         } while (System.nanoTime() < deadline);

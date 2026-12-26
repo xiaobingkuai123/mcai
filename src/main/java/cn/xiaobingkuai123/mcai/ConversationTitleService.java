@@ -102,11 +102,11 @@ final class ConversationTitleService implements AutoCloseable {
         @Override public String toString(){return "TitleTarget["+provider+", "+model+"]";}
     }
 
-    record Claim(ConversationOwner owner, long id, String fallback) {}
+    record Claim(SessionStamp stamp, String fallback) {}
     private final ConversationRepository sessions;
     private final Logger logger;
     private final ExecutorService worker = Executors.newVirtualThreadPerTaskExecutor();
-    private final ConcurrentHashMap<Long, Claim> pending = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<SessionStamp, Claim> pending = new ConcurrentHashMap<>();
     private boolean closed;
     private final java.util.Set<AutoCloseable> resources = ConcurrentHashMap.newKeySet();
 
@@ -115,11 +115,11 @@ final class ConversationTitleService implements AutoCloseable {
         this.logger = logger;
     }
 
-    synchronized CompletableFuture<Claim> claim(ConversationOwner owner, long id, String question, int maxLength) {
+    synchronized CompletableFuture<Claim> claim(SessionStamp stamp, String question, int maxLength) {
         if (closed) return CompletableFuture.completedFuture(null);
         String fallback = normalize(question, maxLength);
-        Claim claim = new Claim(owner, id, fallback.isEmpty() ? normalize("新会话", maxLength) : fallback);
-        return sessions.claimTitleGeneration(owner, id, claim.fallback()).handle((won, error) -> {
+        Claim claim = new Claim(stamp, fallback.isEmpty() ? normalize("新会话", maxLength) : fallback);
+        return sessions.claimTitleGeneration(stamp, claim.fallback()).handle((won, error) -> {
             if (error != null) {
                 logger.warning("Unable to claim conversation title generation");
                 return null;
@@ -127,7 +127,7 @@ final class ConversationTitleService implements AutoCloseable {
             if (!won) return null;
             synchronized (this) {
                 if (closed) store(claim, "");
-                else pending.put(id, claim);
+                else pending.put(stamp, claim);
             }
             return claim;
         });
@@ -150,7 +150,7 @@ final class ConversationTitleService implements AutoCloseable {
     }
     private void generateOwned(Claim claim, Settings settings, Target current, String question, String answer,
             boolean nativeTitleRequested, String nativeTitle, HttpClient acceptedClient, AutoCloseable lease) {
-        if (!settings.enabled() || claim == null || closed || !claim.equals(pending.get(claim.id()))) {
+        if (!settings.enabled() || claim == null || closed || !claim.equals(pending.get(claim.stamp()))) {
             release(lease);
             return;
         }
@@ -217,11 +217,11 @@ final class ConversationTitleService implements AutoCloseable {
     }
 
     synchronized void finish(Claim claim, String title) {
-        if (claim != null && pending.remove(claim.id(), claim)) store(claim, title);
+        if (claim != null && pending.remove(claim.stamp(), claim)) store(claim, title);
     }
 
     private void store(Claim claim, String title) {
-        sessions.updateTitle(claim.owner(), claim.id(), title.isBlank() ? claim.fallback() : title,
+        sessions.updateTitle(claim.stamp(), title.isBlank() ? claim.fallback() : title,
                 title.isBlank() ? "FALLBACK" : "READY").exceptionally(error -> {
             if (!(error.getCause() instanceof java.util.NoSuchElementException)) logger.warning("Unable to save conversation title");
             return false;

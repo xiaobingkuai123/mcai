@@ -1,6 +1,19 @@
 # 缓存本配置版本的样式及静态显示模板；动态内容仍实时更新。
 cache:
   enabled: true
+# 只影响菜单显示，不改变基岩身份、语言和输入表单。示例：启用后键鼠使用箱子。
+gui-selection:
+  # 默认关闭，所有基岩玩家使用原生菜单。
+  enabled: false
+  # INPUT 只看输入，DEVICE 只看系统，ANY 任一匹配，ALL 全部匹配，PREFER_INPUT 输入未知才看系统。
+  strategy: PREFER_INPUT
+  # 匹配时使用 Java 箱子。可选 KEYBOARD_MOUSE、TOUCH、CONTROLLER、VR；空列表不匹配。
+  input-modes: [KEYBOARD_MOUSE]
+  # WINDOWS 含 UWP/WIN32；ANDROID 对应 GOOGLE。其他值 IOS、OSX、AMAZON、GEARVR、HOLOLENS、
+  # DEDICATED、TVOS、PS4、NX、XBOX、WINDOWS_PHONE。信息取决于 Floodgate，不保证实时切换。
+  device-os: [WINDOWS]
+  # 策略无法判定时：BEDROCK 原生表单（默认）或 JAVA 箱子。
+  fallback: BEDROCK
 # --------------------------------
 # McAI 基岩版表单配置
 #

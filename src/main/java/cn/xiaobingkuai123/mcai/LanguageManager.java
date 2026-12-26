@@ -132,8 +132,10 @@ public class LanguageManager {
         String locale = null;
         if (AUTO.equals(snapshot.mode()) && recipient instanceof Player player) {
             if (plugin.isFloodgateEnabled() && plugin.isBedrockPlayer(player)) {
-                var bedrock = plugin.getFloodgateApi().getPlayer(player.getUniqueId());
-                if (bedrock != null) locale = bedrock.getLanguageCode();
+                try {
+                    var bedrock = plugin.getFloodgateApi().getPlayer(player.getUniqueId());
+                    if (bedrock != null) locale = bedrock.getLanguageCode();
+                } catch (RuntimeException | LinkageError unavailable) { /* use client locale */ }
             }
             if (locale == null || locale.isBlank()) locale = player.locale().toLanguageTag();
         }

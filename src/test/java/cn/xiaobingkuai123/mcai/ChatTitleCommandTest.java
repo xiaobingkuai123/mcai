@@ -120,12 +120,12 @@ class ChatTitleCommandTest {
                         config.set("ai.sessions.title.mode", command.contains("high") ? "connection" : "same-model");
                         plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin, config));
                         var ref = sessions.deleteAllConversations(owner).join();
-                        assertTitle(commands, sender, command, owner, ref.id(), sessions, requests,
+                        assertTitle(commands, sender, command, owner, ref.stamp(), sessions, requests,
                                 command.contains("high") ? "deepseek-v4-pro" : "deepseek-v4-flash", sender == player);
                     }
                     config.set("ai.sessions.title.mode", "connection");
                     var ref = plugin.publicAiManager.clearHistory().join();
-                    assertTitle(commands, sender, "public chat", ConversationOwner.publicAi(), ref.id(), sessions, requests,
+                    assertTitle(commands, sender, "public chat", ConversationOwner.publicAi(), ref.stamp(), sessions, requests,
                             "deepseek-v4-pro", true);
                 }
                 config.set("ai.personal.enabled", false);
@@ -134,26 +134,26 @@ class ChatTitleCommandTest {
                 assertTrue(commands.onCommand(console, null, "ai", new String[]{"chat", "deepseek", "high", "Disabled question"}));
                 assertTrue(requests.isEmpty(), "Disabled private chats must not send HTTP requests");
                 var publicRef = plugin.publicAiManager.clearHistory().join();
-                assertTitle(commands, console, "public chat", ConversationOwner.publicAi(), publicRef.id(), sessions, requests,
+                assertTitle(commands, console, "public chat", ConversationOwner.publicAi(), publicRef.stamp(), sessions, requests,
                         "deepseek-v4-pro", true);
                 config.set("ai.personal.enabled", true);
                 plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin, config));
                 var ref = plugin.clearConsoleHistory().join();
                 commands.onCommand(console, null, "ai", new String[]{"chat", "deepseek", "off", "Fallback question"});
                 assertTrue(take(requests).has("title"));
-                assertEquals("Fallback question", ConversationTitleServiceTest.finished(sessions, ConversationOwner.console(), ref.id(), "FALLBACK").title());
+                assertEquals("Fallback question", ConversationTitleServiceTest.finished(sessions, ConversationOwner.console(), ref.stamp(), "FALLBACK").title());
                 var manual = plugin.clearConsoleHistory().join();
-                sessions.renameConversation(ConversationOwner.console(), manual.id(), "Manual title").join();
+                sessions.renameConversation(manual.stamp(), "Manual title").join();
                 commands.onCommand(console, null, "ai", new String[]{"chat", "deepseek", "off", "Question"});
                 assertFalse(take(requests).has("title"));
-                assertEquals("Manual title", sessions.getConversation(ConversationOwner.console(), manual.id()).join().title());
+                assertEquals("Manual title", sessions.getConversation(manual.stamp()).join().title());
                 config.set("ai.sessions.title.mode", "none");
                 plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin, config));
                 ref = plugin.publicAiManager.clearHistory().join();
                 commands.onCommand(console, null, "ai", new String[]{"public", "chat", "Question"});
                 assertFalse(take(requests).has("title"));
-                assertEquals("NOT_STARTED", sessions.getConversation(ConversationOwner.publicAi(), ref.id()).join().titleStatus());
-                assertEquals(2, sessions.loadMessages(ConversationOwner.publicAi(), ref.id()).join().size());
+                assertEquals("NOT_STARTED", sessions.getConversation(ref.stamp()).join().titleStatus());
+                assertEquals(2, sessions.loadMessages(ref.stamp()).join().size());
                 assertTrue(requests.isEmpty());
                 assertTrue(consoleMessages.stream().anyMatch(message -> message.contains("public-ai-answer") && message.contains("Answer")),
                         "Actual public command completion must directly reply to the initiating console");
@@ -180,11 +180,11 @@ class ChatTitleCommandTest {
         beforeReply.set(()->plugin.publishConfiguration(next));
         commands.onCommand(console,null,"ai",new String[]{"public","chat","accepted old request"});
         assertEquals("deepseek-v4-pro",take(requests).get("model").getAsString());
-        assertEquals(2,plugin.sessions.loadMessages(ConversationOwner.publicAi(),ref.id()).join().size());
+        assertEquals(2,plugin.sessions.loadMessages(ref.stamp()).join().size());
         commands.onCommand(console,null,"ai",new String[]{"public","chat","accepted new request"});
         assertEquals("next-generation-model",take(requests).get("model").getAsString());
-        assertEquals(4,plugin.sessions.loadMessages(ConversationOwner.publicAi(),ref.id()).join().size());
-        var audits=plugin.sessions.audits(ConversationOwner.publicAi(),ref.id()).join();
+        assertEquals(4,plugin.sessions.loadMessages(ref.stamp()).join().size());
+        var audits=plugin.sessions.audits(ref.key()).join();
         assertEquals(List.of(old.version,next.version),audits.stream().map(ConversationRepository.Audit::version).toList());
         plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin,config));
     }
@@ -209,13 +209,13 @@ class ChatTitleCommandTest {
             @Override public int refundPoints(Charge charge,int amount){refunds.addAndGet(amount);return charge.refund(amount);}
         };
         plugin.chatManager=new ChatManager(plugin,plugin.economyManager);
-        var owner=ConversationOwner.player(id);long session=plugin.sessions.getActiveConversation(owner).join().id();
-        plugin.sessions.appendRound(owner,session,List.of(new ConversationHistory.Message("user","old",1),new ConversationHistory.Message("assistant","answer",2)),"deepseek","model", () -> true, null).join();
+        var owner=ConversationOwner.player(id);SessionStamp session=plugin.sessions.getActiveConversation(owner).join().stamp();
+        plugin.sessions.appendRound(session,List.of(new ConversationHistory.Message("user","old",1),new ConversationHistory.Message("assistant","answer",2)),"deepseek","model", () -> true, null).join();
         for(int attempt=0;attempt<2;attempt++) {
             if (attempt == 1) plugin.invalidatePlayerRequests(id);
             online.set(true);plugin.chatManager.askPlayer(player,"must not invoke HTTP","deepseek/off");
             assertEquals(1,workers.size());online.set(false);workers.remove().run();
-            assertTrue(requests.isEmpty());assertFalse(plugin.activePlayerRequests.containsKey(id));assertEquals(2,plugin.sessions.loadMessages(owner,session).join().size());
+            assertTrue(requests.isEmpty());assertFalse(plugin.activePlayerRequests.containsKey(id));assertEquals(2,plugin.sessions.loadMessages(session).join().size());
         }
         assertEquals(2,refunds.get(),"both rejected rounds release their reserved points");
         plugin.economyManager=oldEconomy;plugin.chatManager=oldChat;plugin.schedulerAdapter=oldScheduler;plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin,config));
@@ -239,7 +239,7 @@ class ChatTitleCommandTest {
         assertEquals(1, workers.size());
         workers.remove().run();
         take(requests);
-        assertEquals(2, plugin.sessions.loadMessages(owner, initial.id()).join().size());
+        assertEquals(2, plugin.sessions.loadMessages(initial.stamp()).join().size());
 
         commands.onCommand(console, null, "ai", new String[]{"chat", "deepseek", "off", "Over the limit"});
         workers.remove().run();
@@ -253,7 +253,7 @@ class ChatTitleCommandTest {
         assertNull(beforeReply.get());
         Thread.interrupted(); // The controlled worker runs on this test thread; cancellation correctly interrupts it.
         var cleared = plugin.sessions.getActiveConversation(owner).join();
-        assertTrue(plugin.sessions.loadMessages(owner, cleared.id()).join().isEmpty());
+        assertTrue(plugin.sessions.loadMessages(cleared.stamp()).join().isEmpty());
         assertEquals("NOT_STARTED", cleared.titleStatus());
 
         plugin.getConfig().set("ai.personal.console.max-context-rounds", 0);
@@ -268,12 +268,12 @@ class ChatTitleCommandTest {
             workers.remove().run();
             take(requests);
         }
-        assertEquals(4, plugin.sessions.loadMessages(owner, cleared.id()).join().size());
+        assertEquals(4, plugin.sessions.loadMessages(cleared.stamp()).join().size());
         assertTrue(requests.isEmpty());
     }
 
     private static void assertTitle(CommandHandler commands, CommandSender sender, String prefix, ConversationOwner owner,
-            long id, ConversationRepository sessions, LinkedBlockingQueue<JsonObject> requests, String model, boolean streaming) throws Exception {
+            SessionStamp id, ConversationRepository sessions, LinkedBlockingQueue<JsonObject> requests, String model, boolean streaming) throws Exception {
         for (int turn = 0; turn < 2; turn++) {
             var args = new ArrayList<>(List.of(prefix.split(" ")));
             args.add("Question " + turn);
@@ -284,7 +284,7 @@ class ChatTitleCommandTest {
             if (turn == 0) assertTrue(body.getAsJsonObject("title").get("enabled").getAsBoolean());
             else assertFalse(body.has("title"));
             assertEquals("Native title", ConversationTitleServiceTest.finished(sessions, owner, id, "READY").title());
-            assertEquals((turn + 1) * 2, sessions.loadMessages(owner, id).join().size());
+            assertEquals((turn + 1) * 2, sessions.loadMessages(id).join().size());
         }
     }
 
@@ -300,7 +300,7 @@ class ChatTitleCommandTest {
         field.setAccessible(true);
         var plugin = (McAI) ((sun.misc.Unsafe) field.get(null)).allocateInstance(McAI.class);
         for (String name : List.of("playerHistoryLocks", "playerHistoryGenerations", "activePlayerRequests",
-                "activeStreamOutputs", "activeSessionIds", "selectedChatMode")) {
+                "activeStreamOutputs", "selectedChatMode")) {
             set(McAI.class, plugin, name, new ConcurrentHashMap<>());
         }
         set(McAI.class, plugin, "candidateConfiguration", new ThreadLocal<>());

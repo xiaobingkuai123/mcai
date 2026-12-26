@@ -387,6 +387,9 @@ public class EconomyManager {
     }
 
     public void startPurchaseInput(Player player) {
+        startPurchaseInput(player,amount->PurchaseMenus.confirm(plugin,player,amount));
+    }
+    void startPurchaseInput(Player player,java.util.function.IntConsumer confirm) {
         if (!player.isOnline() || !player.hasPermission("mcai.use")) return;
         var economy = purchaseProvider();
         if (economy == null) {
@@ -394,6 +397,7 @@ public class EconomyManager {
             return;
         }
         plugin.inputVersions.put(player.getUniqueId(),plugin.runtime.version);
+        plugin.purchaseInputs.put(player.getUniqueId(),confirm);
         plugin.waitingInputType.put(player.getUniqueId(), "buy");
         player.closeInventory();
         DailyUsageRecord record = dailyUsageRecords.computeIfAbsent(player.getUniqueId(), k -> new DailyUsageRecord());
@@ -408,6 +412,7 @@ public class EconomyManager {
 
     public void handlePurchaseInput(Player player, String message) {
         plugin.waitingInputType.remove(player.getUniqueId());
+        var confirm=plugin.purchaseInputs.remove(player.getUniqueId());
         Long version=plugin.inputVersions.remove(player.getUniqueId());
         if(version==null||version!=plugin.runtime.version){player.sendMessage(plugin.languages().get(player,"configuration-changed"));return;}
         int amount;
@@ -415,7 +420,7 @@ public class EconomyManager {
             player.sendMessage(plugin.languages().get(player, "buy-invalid-number"));
             return;
         }
-        PurchaseMenus.confirm(plugin,player,amount);
+        if(confirm!=null)confirm.accept(amount);
     }
 
     public void givePoints(CommandSender sender, Player target, int amount) {

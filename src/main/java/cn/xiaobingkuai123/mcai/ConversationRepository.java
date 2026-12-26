@@ -26,53 +26,59 @@ public final class ConversationRepository implements AutoCloseable {
         public int limit() { return limit; }
     }
 
+    private static final String KEY = "owner_type=? AND owner_key=? AND session_no=?";
     private static final String SELECT = """
-            SELECT c.*, (SELECT COUNT(*) FROM messages m
-                         WHERE m.conversation_id=c.id AND m.role='user') AS rounds
+            SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.owner_type=c.owner_type
+                AND m.owner_key=c.owner_key AND m.session_no=c.session_no AND m.role='user') AS rounds
             FROM conversations c WHERE c.owner_type=? AND c.owner_key=?
             """;
     private static final String[] SCHEMA = {
         """
-        CREATE TABLE IF NOT EXISTS owner_counters (
-            owner_type TEXT NOT NULL, owner_key TEXT NOT NULL, next_history_no INTEGER NOT NULL DEFAULT 1,
-            PRIMARY KEY (owner_type, owner_key))
+        CREATE TABLE conversations (
+            owner_type TEXT NOT NULL, owner_key TEXT NOT NULL,
+            session_no INTEGER NOT NULL CHECK(session_no BETWEEN 1 AND 2147483647),
+            generation TEXT NOT NULL DEFAULT (hex(randomblob(16))),
+            title TEXT NOT NULL DEFAULT '新会话', title_status TEXT NOT NULL DEFAULT 'NOT_STARTED',
+            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_provider TEXT, last_model TEXT,
+            PRIMARY KEY(owner_type, owner_key, session_no)) WITHOUT ROWID
         """,
+        "CREATE INDEX idx_conversations_owner ON conversations(owner_type, owner_key, updated_at DESC, session_no DESC)",
         """
-        CREATE TABLE IF NOT EXISTS conversations (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, owner_type TEXT NOT NULL, owner_key TEXT NOT NULL,
-            history_no INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '新会话',
-            title_status TEXT NOT NULL DEFAULT 'NOT_STARTED', created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL, last_provider TEXT, last_model TEXT,
-            UNIQUE(owner_type, owner_key, history_no))
-        """,
-        "CREATE INDEX IF NOT EXISTS idx_conversations_owner ON conversations(owner_type, owner_key, updated_at DESC)",
-        """
-        CREATE TABLE IF NOT EXISTS owner_state (
-            owner_type TEXT NOT NULL, owner_key TEXT NOT NULL, active_conversation_id INTEGER,
+        CREATE TABLE owner_state (
+            owner_type TEXT NOT NULL, owner_key TEXT NOT NULL, active_session_no INTEGER,
             locked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(owner_type, owner_key),
-            FOREIGN KEY(active_conversation_id) REFERENCES conversations(id) ON DELETE SET NULL)
+            FOREIGN KEY(owner_type, owner_key, active_session_no)
+                REFERENCES conversations(owner_type, owner_key, session_no)) WITHOUT ROWID
+        """,
+        // Composite ON DELETE SET NULL would also erase the owner and its lock.
+        """
+        CREATE TRIGGER clear_active BEFORE DELETE ON conversations BEGIN
+            UPDATE owner_state SET active_session_no=NULL WHERE owner_type=OLD.owner_type
+                AND owner_key=OLD.owner_key AND active_session_no=OLD.session_no;
+        END
         """,
         """
-        CREATE TABLE IF NOT EXISTS messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, sequence INTEGER NOT NULL,
-            role TEXT NOT NULL, content TEXT NOT NULL, provider TEXT, protocol TEXT,
+        CREATE TABLE messages (
+            owner_type TEXT NOT NULL, owner_key TEXT NOT NULL, session_no INTEGER NOT NULL,
+            sequence INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, provider TEXT, protocol TEXT,
             provider_metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(provider_metadata_json)),
             block_type TEXT, signature TEXT, created_at INTEGER NOT NULL,
-            UNIQUE(conversation_id, sequence),
-            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE)
+            PRIMARY KEY(owner_type, owner_key, session_no, sequence),
+            FOREIGN KEY(owner_type, owner_key, session_no) REFERENCES conversations ON DELETE CASCADE) WITHOUT ROWID
         """,
-        "CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, sequence)",
         """
-        CREATE TABLE IF NOT EXISTS round_audits (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL,
-          first_sequence INTEGER NOT NULL, last_sequence INTEGER NOT NULL,
-          group_id TEXT, option_id TEXT, connection_id TEXT NOT NULL, protocol TEXT NOT NULL, model TEXT NOT NULL,
-          config_version INTEGER NOT NULL, listed_points INTEGER NOT NULL, charged_points INTEGER NOT NULL,
-          parameters_json TEXT NOT NULL CHECK(json_valid(parameters_json)), created_at INTEGER NOT NULL,
-          FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
-          UNIQUE(conversation_id,first_sequence))
+        CREATE TABLE round_audits (
+            owner_type TEXT NOT NULL, owner_key TEXT NOT NULL, session_no INTEGER NOT NULL,
+            first_sequence INTEGER NOT NULL, last_sequence INTEGER NOT NULL,
+            group_id TEXT, option_id TEXT, connection_id TEXT NOT NULL, protocol TEXT NOT NULL, model TEXT NOT NULL,
+            config_version INTEGER NOT NULL, listed_points INTEGER NOT NULL, charged_points INTEGER NOT NULL,
+            parameters_json TEXT NOT NULL CHECK(json_valid(parameters_json)), created_at INTEGER NOT NULL,
+            PRIMARY KEY(owner_type, owner_key, session_no, first_sequence),
+            FOREIGN KEY(owner_type, owner_key, session_no) REFERENCES conversations ON DELETE CASCADE) WITHOUT ROWID
         """
     };
+
+    private static final Set<String> EXPECTED_SCHEMA = Set.copyOf(Arrays.stream(SCHEMA).map(String::strip).toList());
 
     @FunctionalInterface
     private interface SqlWork<T> { T run(Connection db) throws SQLException; }
@@ -100,13 +106,20 @@ public final class ConversationRepository implements AutoCloseable {
                 Files.createDirectories(absoluteFile.toPath().getParent());
                 Class.forName("org.sqlite.JDBC");
                 try (Connection db = connect()) {
-                    String mode = one(db, "PRAGMA journal_mode=WAL", r -> r.getString(1));
-                    if (!"wal".equalsIgnoreCase(mode)) throw new SQLException("SQLite did not enable WAL");
                     transaction(db, conn -> {
-                        for (String sql : SCHEMA) execute(conn, sql);
+                        // SQLite may retain trailing newlines on tables but not triggers.
+                        var actual = new HashSet<>(all(conn,
+                                "SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'", r -> r.getString(1).strip()));
+                        if (actual.isEmpty()) {
+                            for (String sql : SCHEMA) execute(conn, sql);
+                        } else if (!actual.equals(EXPECTED_SCHEMA)) {
+                            throw new SQLException("Unexpected McAI session database schema. Check ai.sessions.database.file.");
+                        }
                         recoverTitles(conn);
                         return null;
                     });
+                    String mode = one(db, "PRAGMA journal_mode=WAL", r -> r.getString(1));
+                    if (!"wal".equalsIgnoreCase(mode)) throw new SQLException("SQLite did not enable WAL");
                 }
             } catch (IOException | ClassNotFoundException | SQLException e) {
                 throw new CompletionException("Could not initialize McAI SQLite", e);
@@ -162,7 +175,17 @@ public final class ConversationRepository implements AutoCloseable {
     private static PreparedStatement prepare(Connection db, String sql, Object... values) throws SQLException {
         PreparedStatement statement = db.prepareStatement(sql);
         try {
-            for (int i = 0; i < values.length; i++) statement.setObject(i + 1, values[i]);
+            int index = 1;
+            for (Object value : values) {
+                // Bind composite keys in primary-key order; a pinned target adds one guard.
+                if (value instanceof SessionTarget target) {
+                    SessionKey key = target.key();
+                    statement.setString(index++, key.owner().type().name());
+                    statement.setString(index++, key.owner().key());
+                    statement.setInt(index++, key.number());
+                    if (target instanceof SessionStamp stamp) statement.setString(index++, stamp.generation());
+                } else statement.setObject(index++, value);
+            }
             return statement;
         } catch (SQLException | RuntimeException e) {
             try { statement.close(); } catch (SQLException close) { e.addSuppressed(close); }
@@ -193,29 +216,35 @@ public final class ConversationRepository implements AutoCloseable {
     }
 
     private static ConversationRef ref(ConversationOwner owner, ResultSet rs) throws SQLException {
-        return new ConversationRef(rs.getLong("id"), owner, rs.getInt("history_no"), rs.getString("title"),
+        var key = new SessionKey(owner, rs.getInt("session_no"));
+        return new ConversationRef(new SessionStamp(key, rs.getString("generation")), rs.getString("title"),
                 rs.getString("title_status"), rs.getLong("created_at"), rs.getLong("updated_at"),
                 rs.getString("last_provider"), rs.getString("last_model"), rs.getInt("rounds"));
     }
 
-    private static ConversationRef require(Connection db, ConversationOwner owner, long id) throws SQLException {
-        ConversationRef result = one(db, SELECT + " AND c.id=?", rs -> ref(owner, rs), owner.type().name(), owner.key(), id);
-        if (result == null) throw new NoSuchElementException("Session not found for owner");
+    private static String guard(SessionTarget target) {
+        return target instanceof SessionStamp ? " AND generation=?" : "";
+    }
+
+    private static ConversationRef require(Connection db, SessionTarget target) throws SQLException {
+        ConversationRef result = one(db, SELECT + " AND c.session_no=?" + guard(target),
+                rs -> ref(target.key().owner(), rs), target);
+        if (result == null) throw new NoSuchElementException("Session not found");
         return result;
     }
 
     private static ConversationRef active(Connection db, ConversationOwner owner) throws SQLException {
         return one(db, SELECT + """
-                AND c.id=(SELECT s.active_conversation_id FROM owner_state s
+                AND c.session_no=(SELECT s.active_session_no FROM owner_state s
                           WHERE s.owner_type=c.owner_type AND s.owner_key=c.owner_key)
                 """, rs -> ref(owner, rs), owner.type().name(), owner.key());
     }
 
-    private static void activate(Connection db, ConversationOwner owner, long id) throws SQLException {
+    private static void activate(Connection db, SessionKey key) throws SQLException {
         update(db, """
-                INSERT INTO owner_state(owner_type, owner_key, active_conversation_id) VALUES(?,?,?)
-                ON CONFLICT(owner_type, owner_key) DO UPDATE SET active_conversation_id=excluded.active_conversation_id
-                """, owner.type().name(), owner.key(), id);
+                INSERT INTO owner_state(owner_type, owner_key, active_session_no) VALUES(?,?,?)
+                ON CONFLICT(owner_type, owner_key) DO UPDATE SET active_session_no=excluded.active_session_no
+                """, key);
     }
 
     private static int count(Connection db, ConversationOwner owner) throws SQLException {
@@ -240,7 +269,7 @@ public final class ConversationRepository implements AutoCloseable {
         // Allocate the first gap within the same write transaction as insertion.
         long number = 1;
         try (PreparedStatement statement = prepare(db,
-                "SELECT history_no FROM conversations WHERE owner_type=? AND owner_key=? ORDER BY history_no",
+                "SELECT session_no FROM conversations WHERE owner_type=? AND owner_key=? ORDER BY session_no",
                 type, key); ResultSet rows = statement.executeQuery()) {
             while (rows.next()) {
                 long occupied = rows.getLong(1);
@@ -248,14 +277,13 @@ public final class ConversationRepository implements AutoCloseable {
                 if (occupied == number) number++;
             }
         }
-        if (number > Integer.MAX_VALUE) throw new IllegalStateException("History numbers exhausted");
+        if (number > Integer.MAX_VALUE) throw new IllegalStateException("Session numbers exhausted");
         long now = System.currentTimeMillis();
-        long id = one(db, """
-                INSERT INTO conversations(owner_type, owner_key, history_no, created_at, updated_at)
-                VALUES(?,?,?,?,?) RETURNING id
-                """, rs -> rs.getLong(1), type, key, number, now, now);
-        activate(db, owner, id);
-        return require(db, owner, id);
+        var address = new SessionKey(owner, (int) number);
+        update(db, "INSERT INTO conversations(owner_type,owner_key,session_no,created_at,updated_at) VALUES(?,?,?,?,?)",
+                address, now, now);
+        activate(db, address);
+        return require(db, address);
     }
 
     public CompletableFuture<ConversationRef> createConversation(ConversationOwner owner) {
@@ -275,23 +303,22 @@ public final class ConversationRepository implements AutoCloseable {
         return writeWithLimit(owner, (db, limit) -> {
             ConversationRef current = active(db, owner);
             if (current == null) current = create(db, owner, limit);
-            return new Session(current, messages(db, current.id()));
+            return new Session(current, messages(db, current.key()));
         });
     }
 
-    public CompletableFuture<List<ConversationHistory.Message>> setActiveConversation(ConversationOwner owner, long id) {
+    public CompletableFuture<ConversationRef> setActiveConversation(SessionTarget target) {
         return write(db -> {
-            require(db, owner, id);
-            List<ConversationHistory.Message> messages = messages(db, id);
-            activate(db, owner, id);
-            return messages;
+            ConversationRef current = require(db, target);
+            activate(db, current.key());
+            return current;
         });
     }
 
     /** Page numbers are zero-based. */
     public CompletableFuture<List<ConversationRef>> listConversations(ConversationOwner owner, int page, int pageSize) {
         if (page < 0 || pageSize < 1) return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid page"));
-        return submit(db -> all(db, SELECT + " ORDER BY c.updated_at DESC, c.id DESC LIMIT ? OFFSET ?",
+        return submit(db -> all(db, SELECT + " ORDER BY c.updated_at DESC, c.session_no DESC LIMIT ? OFFSET ?",
                 rs -> ref(owner, rs), owner.type().name(), owner.key(), pageSize, (long) page * pageSize));
     }
 
@@ -299,34 +326,22 @@ public final class ConversationRepository implements AutoCloseable {
         return submit(db -> count(db, owner));
     }
 
-    public CompletableFuture<ConversationRef> getConversation(ConversationOwner owner, long id) {
-        return submit(db -> require(db, owner, id));
+    public CompletableFuture<ConversationRef> getConversation(SessionTarget target) {
+        return submit(db -> require(db, target));
     }
 
-    public CompletableFuture<ConversationRef> getConversationByHistoryNo(ConversationOwner owner, int number) {
+    /** Read-only: never creates a session or changes the active selection. */
+    CompletableFuture<SessionReview> reviewConversation(SessionKey key, int page) {
+        if (page < 1) return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid review page"));
         return submit(db -> {
-            ConversationRef found = one(db, SELECT + " AND c.history_no=?", rs -> ref(owner, rs),
-                    owner.type().name(), owner.key(), number);
-            if (found == null) throw new NoSuchElementException("Session not found for owner");
-            return found;
-        });
-    }
-
-    /** Explicit global read boundary; never activates or creates a session. */
-    CompletableFuture<SessionReview> reviewConversation(long id, int page) {
-        if (id < 1 || page < 1) return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid review page"));
-        return submit(db -> {
-            ConversationOwner owner = one(db, "SELECT owner_type,owner_key FROM conversations WHERE id=?",
-                    rs -> new ConversationOwner(ConversationOwner.Type.valueOf(rs.getString(1)), rs.getString(2)), id);
-            if (owner == null) throw new NoSuchElementException("Session not found");
-            ConversationRef conversation = require(db, owner, id);
-            int count = one(db, "SELECT COUNT(*) FROM messages WHERE conversation_id=?", rs -> rs.getInt(1), id);
+            ConversationRef conversation = require(db, key);
+            int count = one(db, "SELECT COUNT(*) FROM messages WHERE " + KEY, rs -> rs.getInt(1), key);
             int pages = Math.max(1, Math.ceilDiv(count, 8));
             if (page > pages) throw new IllegalArgumentException("Invalid review page");
             List<ConversationHistory.Message> rows = all(db,
-                    "SELECT * FROM messages WHERE conversation_id=? ORDER BY sequence LIMIT 8 OFFSET ?", rs ->
+                    "SELECT * FROM messages WHERE " + KEY + " ORDER BY sequence LIMIT 8 OFFSET ?", rs ->
                     new ConversationHistory.Message(rs.getString("role"), rs.getString("content"), rs.getLong("created_at")),
-                    id, (long)(page - 1) * 8);
+                    key, (long)(page - 1) * 8);
             return new SessionReview(conversation, rows, page, pages);
         });
     }
@@ -334,31 +349,21 @@ public final class ConversationRepository implements AutoCloseable {
     record SessionReview(ConversationRef ref, List<ConversationHistory.Message> messages, int page, int pages) {}
 
     private record CompletionSnapshot(List<ConversationRef> rows, long expires) {}
-    private final Map<String, CompletionSnapshot> completionSnapshots = new LinkedHashMap<>(16, .75f, true);
-    private final Set<String> completionPending = new HashSet<>();
+    private final Map<ConversationOwner, CompletionSnapshot> completionSnapshots = new LinkedHashMap<>(16, .75f, true);
+    private final Set<ConversationOwner> completionPending = new HashSet<>();
 
     /** Bounded, nonblocking hints only. Execution always resolves and authorizes again. */
     List<ConversationRef> completionCandidates(ConversationOwner owner) {
-        return cachedCompletionCandidates(Objects.requireNonNull(owner));
-    }
-
-    List<ConversationRef> reviewCompletionCandidates() { return cachedCompletionCandidates(null); }
-
-    private List<ConversationRef> cachedCompletionCandidates(ConversationOwner owner) {
-        String key = owner == null ? "ADMIN_REVIEW" : owner.type() + ":" + owner.key();
         synchronized (completionSnapshots) {
             long now = System.nanoTime();
-            CompletionSnapshot cached = completionSnapshots.get(key);
-            if ((cached == null || cached.expires() < now) && completionPending.size() < 128 && completionPending.add(key)) {
-                CompletableFuture<List<ConversationRef>> query = owner == null
-                        ? submit(db -> all(db, "SELECT c.*, 0 AS rounds FROM conversations c ORDER BY c.id DESC LIMIT 100",
-                            rs -> ref(new ConversationOwner(ConversationOwner.Type.valueOf(rs.getString("owner_type")), rs.getString("owner_key")), rs)))
-                        : listConversations(owner, 0, 100);
+            CompletionSnapshot cached = completionSnapshots.get(owner);
+            if ((cached == null || cached.expires() < now) && completionPending.size() < 128 && completionPending.add(owner)) {
+                var query = listConversations(owner, 0, 100);
                 query.whenComplete((rows, error) -> {
                     synchronized (completionSnapshots) {
-                        completionPending.remove(key);
+                        completionPending.remove(owner);
                         if (error == null) {
-                            completionSnapshots.put(key, new CompletionSnapshot(rows, System.nanoTime() + TimeUnit.SECONDS.toNanos(2)));
+                            completionSnapshots.put(owner, new CompletionSnapshot(rows, System.nanoTime() + TimeUnit.SECONDS.toNanos(2)));
                             while (completionSnapshots.size() > 128) completionSnapshots.remove(completionSnapshots.keySet().iterator().next());
                         }
                     }
@@ -368,17 +373,18 @@ public final class ConversationRepository implements AutoCloseable {
         }
     }
 
-    private static List<ConversationHistory.Message> messages(Connection db, long id) throws SQLException {
-        return all(db, "SELECT * FROM messages WHERE conversation_id=? ORDER BY sequence", rs ->
+    private static List<ConversationHistory.Message> messages(Connection db, SessionKey key) throws SQLException {
+        return all(db, "SELECT * FROM messages WHERE " + KEY + " ORDER BY sequence", rs ->
                 new ConversationHistory.Message(rs.getString("role"), rs.getString("content"), rs.getLong("created_at"),
                         rs.getString("block_type"), rs.getString("signature"), rs.getString("provider"),
-                        rs.getString("protocol"), rs.getString("provider_metadata_json")), id);
+                        rs.getString("protocol"), rs.getString("provider_metadata_json")), key);
     }
 
-    public CompletableFuture<List<ConversationHistory.Message>> loadMessages(ConversationOwner owner, long id) {
+    public CompletableFuture<List<ConversationHistory.Message>> loadMessages(SessionTarget target) {
         return submit(db -> {
-            require(db, owner, id);
-            return messages(db, id);
+            if (one(db, "SELECT 1 FROM conversations WHERE " + KEY + guard(target), rs -> true, target) == null)
+                throw new NoSuchElementException("Session not found");
+            return messages(db, target.key());
         });
     }
 
@@ -399,65 +405,67 @@ public final class ConversationRepository implements AutoCloseable {
 
     record Audit(String group,String option,String connection,String protocol,String model,long version,int listedPoints,int chargedPoints,String parameters) {}
 
-    CompletableFuture<Void> appendRound(ConversationOwner owner,long id,List<ConversationHistory.Message> messages,
+    CompletableFuture<Void> appendRound(SessionStamp stamp,List<ConversationHistory.Message> messages,
             String provider,String model,java.util.function.BooleanSupplier stillCurrent,Audit audit) {
         List<ConversationHistory.Message> snapshot = List.copyOf(messages);
         return write(db -> {
-            ConversationRef current = active(db, owner);
-            if (!stillCurrent.getAsBoolean() || current == null || current.id() != id) {
+            SessionKey key = stamp.key();
+            if (!stillCurrent.getAsBoolean() || one(db, """
+                    SELECT 1 FROM conversations c JOIN owner_state s USING(owner_type,owner_key)
+                    WHERE owner_type=? AND owner_key=? AND c.session_no=? AND c.generation=?
+                      AND c.session_no=s.active_session_no
+                    """, rs -> true, stamp) == null) {
                 throw new CancellationException("Session is no longer active");
             }
             if (snapshot.size() < 2 || !"user".equals(snapshot.getFirst().role()) ||
                     snapshot.subList(1, snapshot.size()).stream().anyMatch(m -> !"assistant".equals(m.role()))) {
                 throw new IllegalArgumentException("Expected one user message followed by assistant messages");
             }
-            long sequence = one(db, "SELECT COALESCE(MAX(sequence),0) FROM messages WHERE conversation_id=?",
-                    rs -> rs.getLong(1), id);
+            long sequence = one(db, "SELECT COALESCE(MAX(sequence),0) FROM messages WHERE " + KEY,
+                    rs -> rs.getLong(1), key);
             long firstSequence=sequence+1;
             for (ConversationHistory.Message message : snapshot) {
                 ProviderResponseMetadata.requireWithinLimit(message.providerMetadataJson());
                 update(db, """
-                        INSERT INTO messages(conversation_id, sequence, role, content, provider, protocol,
-                            provider_metadata_json, block_type, signature, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)
-                        """, id, ++sequence, message.role(), message.content(), message.provider(), message.protocol(),
+                        INSERT INTO messages(owner_type, owner_key, session_no, sequence, role, content, provider, protocol,
+                            provider_metadata_json, block_type, signature, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                        """, key, ++sequence, message.role(), message.content(), message.provider(), message.protocol(),
                         metadata(message.providerMetadataJson()), message.blockType(), message.signature(), message.time());
             }
             if(audit!=null)update(db,"""
-                INSERT INTO round_audits(conversation_id,first_sequence,last_sequence,group_id,option_id,connection_id,
+                INSERT INTO round_audits(owner_type,owner_key,session_no,first_sequence,last_sequence,group_id,option_id,connection_id,
                   protocol,model,config_version,listed_points,charged_points,parameters_json,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """,id,firstSequence,sequence,audit.group(),audit.option(),audit.connection(),audit.protocol(),audit.model(),
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,key,firstSequence,sequence,audit.group(),audit.option(),audit.connection(),audit.protocol(),audit.model(),
                 audit.version(),audit.listedPoints(),audit.chargedPoints(),metadata(audit.parameters()),System.currentTimeMillis());
-            update(db, "UPDATE conversations SET updated_at=?, last_provider=?, last_model=? WHERE id=?",
-                    System.currentTimeMillis(), provider, model, id);
+            update(db, "UPDATE conversations SET updated_at=?, last_provider=?, last_model=? WHERE " + KEY,
+                    System.currentTimeMillis(), provider, model, key);
             return null;
         });
     }
 
-    CompletableFuture<List<Audit>> audits(ConversationOwner owner,long id) {
-        return submit(db->{require(db,owner,id);return all(db,"SELECT * FROM round_audits WHERE conversation_id=? ORDER BY first_sequence",r->new Audit(r.getString("group_id"),r.getString("option_id"),r.getString("connection_id"),r.getString("protocol"),r.getString("model"),r.getLong("config_version"),r.getInt("listed_points"),r.getInt("charged_points"),r.getString("parameters_json")),id);});
+    CompletableFuture<List<Audit>> audits(SessionKey key) {
+        return submit(db -> all(db, "SELECT * FROM round_audits WHERE " + KEY + " ORDER BY first_sequence",
+                r -> new Audit(r.getString("group_id"), r.getString("option_id"), r.getString("connection_id"),
+                        r.getString("protocol"), r.getString("model"), r.getLong("config_version"),
+                        r.getInt("listed_points"), r.getInt("charged_points"), r.getString("parameters_json")), key));
     }
 
     private static void recoverTitles(Connection db) throws SQLException {
         execute(db, "UPDATE conversations SET title_status='FALLBACK' WHERE title_status='GENERATING'");
     }
 
-
-    CompletableFuture<Boolean> claimTitleGeneration(ConversationOwner owner, long id, String fallback) {
-        return write(db -> {
-            require(db, owner, id);
-            return update(db, "UPDATE conversations SET title_status='GENERATING', title=COALESCE(?,title) WHERE id=? AND title_status='NOT_STARTED'", fallback, id) == 1;
-        });
+    CompletableFuture<Boolean> claimTitleGeneration(SessionStamp stamp, String fallback) {
+        return write(db -> update(db, "UPDATE conversations SET title_status='GENERATING', title=COALESCE(?,title) WHERE "
+                + KEY + guard(stamp) + " AND title_status='NOT_STARTED'", fallback, stamp) == 1);
     }
 
-    public CompletableFuture<Boolean> updateTitle(ConversationOwner owner, long id, String title, String status) {
+    public CompletableFuture<Boolean> updateTitle(SessionStamp stamp, String title, String status) {
         return write(db -> {
-            require(db, owner, id);
-            if (title == null || title.isBlank() || !Set.of("READY", "FALLBACK").contains(status)) {
+            if (title == null || title.isBlank() || !Set.of("READY", "FALLBACK").contains(status))
                 throw new IllegalArgumentException("Invalid title or status");
-            }
-            return update(db, "UPDATE conversations SET title=?, title_status=? WHERE id=? AND title_status='GENERATING'",
-                    title, status, id) == 1;
+            return update(db, "UPDATE conversations SET title=?, title_status=? WHERE " + KEY + guard(stamp)
+                    + " AND title_status='GENERATING'", title, status, stamp) == 1;
         });
     }
 
@@ -470,26 +478,26 @@ public final class ConversationRepository implements AutoCloseable {
                 || Character.getType(c) == Character.LINE_SEPARATOR || Character.getType(c) == Character.PARAGRAPH_SEPARATOR);
     }
 
-    CompletableFuture<ConversationRef> renameConversation(ConversationOwner owner, long id, String name) {
+    CompletableFuture<ConversationRef> renameConversation(SessionTarget target, String name) {
         if (!validSessionName(name)) return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid session name"));
         return write(db -> {
-            require(db, owner, id);
-            update(db, "UPDATE conversations SET title=?, title_status='READY', updated_at=? WHERE id=?",
-                    name.strip(), System.currentTimeMillis(), id);
-            return require(db, owner, id);
+            if (update(db, "UPDATE conversations SET title=?, title_status='READY', updated_at=? WHERE " + KEY + guard(target),
+                    name.strip(), System.currentTimeMillis(), target) == 0) throw new NoSuchElementException("Session not found");
+            return require(db, target);
         });
     }
 
-    public CompletableFuture<ConversationRef> deleteConversation(ConversationOwner owner, long id) {
+    public CompletableFuture<ConversationRef> deleteConversation(SessionTarget target) {
+        ConversationOwner owner = target.key().owner();
         return writeWithLimit(owner, (db, limit) -> {
-            require(db, owner, id);
-            update(db, "DELETE FROM conversations WHERE id=?", id);
+            if (update(db, "DELETE FROM conversations WHERE " + KEY + guard(target), target) == 0)
+                throw new NoSuchElementException("Session not found");
             ConversationRef current = active(db, owner);
             if (current != null) return current;
-            ConversationRef latest = one(db, SELECT + " ORDER BY c.updated_at DESC, c.id DESC LIMIT 1",
+            ConversationRef latest = one(db, SELECT + " ORDER BY c.updated_at DESC, c.session_no DESC LIMIT 1",
                     rs -> ref(owner, rs), owner.type().name(), owner.key());
             if (latest == null) return create(db, owner, limit);
-            activate(db, owner, latest.id());
+            activate(db, latest.key());
             return latest;
         });
     }

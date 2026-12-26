@@ -25,8 +25,8 @@ public final class PublicAiManager {
     private volatile Settings settings;
     private volatile DecisionState decisionState = DecisionState.NONE;
     private volatile Object activeRequestToken;
-    private long sessionId;
-    private long databaseSessionId;
+    private long sessionGeneration;
+    private SessionStamp activeStamp;
     private record PendingCharge(EconomyManager.Charge charge, int cost, RequestLifecycle lifecycle) {}
     private final java.util.Map<Object, PendingCharge> pendingRefunds = new java.util.HashMap<>();
     private long decisionId;
@@ -111,7 +111,7 @@ public final class PublicAiManager {
     }
 
     private void loadSession(ConversationRepository.Session session) {
-        databaseSessionId = session.ref().id();
+        activeStamp = session.ref().stamp();
         history = ConversationHistory.fromMessages(settings.mode(), settings.maxRounds(), session.messages());
     }
     private void cachePlaceholderMethod() {
@@ -129,7 +129,7 @@ public final class PublicAiManager {
 
     private boolean active(Object token, long session) {
         synchronized (stateLock) {
-            return !stopped && activeRequestToken == token && sessionId == session;
+            return !stopped && activeRequestToken == token && sessionGeneration == session;
         }
     }
 
@@ -296,7 +296,7 @@ public final class PublicAiManager {
 
 
             if (rejection == null) {history.reconfigure(current.mode(),current.maxRounds());settings=current;activeRequestToken = token;}
-            session = sessionId;
+            session = sessionGeneration;
         }
         if (rejection != null) { tell(acceptedLanguage, sender, rejection); return; }
         EconomyManager.Charge charge = null;
@@ -338,10 +338,10 @@ public final class PublicAiManager {
         requestLanguages.put(token,acceptedGeneration.languages);
         var acceptedClient=acceptedGeneration.http;
         var acceptedCache=acceptedGeneration.cache;
-        long databaseId;
+        SessionStamp stamp;
         synchronized (stateLock) {
             if (!active(token, session)) throw new CancellationException("Stale public request");
-            databaseId = databaseSessionId; launchedTokens.add(token);
+            stamp = activeStamp; launchedTokens.add(token);
             if (charge != null) pendingRefunds.put(token, new PendingCharge(charge, current.cost(), token));
         }
         PublicStream stream = current.profile().streamingEnabled() ? new PublicStream(current, token, session, asker,requestLanguages.get(token)) : null;
@@ -358,7 +358,7 @@ public final class PublicAiManager {
 
                     var owner = ConversationOwner.publicAi();
                     var stored=plugin.sessions.loadActiveSession(owner).join();
-                    if(stored.ref().id()!=databaseId)throw new CancellationException("Public session changed");
+                    if(!stored.ref().stamp().equals(stamp))throw new CancellationException("Public session changed");
                     var requestMemory=ConversationHistory.fromMessages(current.mode(),current.maxRounds(),stored.messages());
                     if(!requestMemory.canAddRound()) {
                         refundIfPending(token,null);
@@ -376,9 +376,9 @@ public final class PublicAiManager {
                     if (response.completionStatus() == ApiAdapter.CompletionStatus.REFUSED && (response.content() == null || response.content().isBlank()))
                         response = new ApiAdapter.AdapterResponse(ChatManager.visibleContent(response), response.reasoning(), response.cacheUsage(), response.reasoningSignature(), response.contentBlocks(), response.completionStatus(), response.finishReason(), response.tokenUsage(), response.generatedTitle(), response.providerMetadataJson());
                     if (response.content() == null || response.content().isBlank()) throw new IOException("Empty public answer");
-                    completeRequest(token, session, databaseId, current, prompt, response, stream, console);
+                    completeRequest(token, session, stamp, current, prompt, response, stream, console);
                     if (active(token, session) && ref != null && ConversationTitleService.canGenerate(titleSettings, ref)) {
-                        title = plugin.titles.claim(owner, databaseId, question, titleSettings.maxLength()).join();
+                        title = plugin.titles.claim(stamp, question, titleSettings.maxLength()).join();
                     }
                     if (title != null) plugin.titles.generate(title, titleSettings, new ConversationTitleService.Target(
                             profile.providerName(), profile.adapter(), profile.baseUrl(), profile.apiKey(), profile.model(),profile.connection()),
@@ -417,7 +417,7 @@ public final class PublicAiManager {
         }
     }
 
-    private void completeRequest(Object token, long session, long databaseId, Settings current, String prompt,
+    private void completeRequest(Object token, long session, SessionStamp stamp, Settings current, String prompt,
             ApiAdapter.AdapterResponse response, PublicStream stream, org.bukkit.command.ConsoleCommandSender console) {
         var profile = current.profile();
         var round = ChatManager.completedRound(ChatManager.replayScope(profile.connection(),profile.providerName(),profile.model()), profile.adapter(), prompt, response.content(), response);
@@ -426,7 +426,7 @@ public final class PublicAiManager {
         CompletableFuture<Void> commit;
         synchronized (stateLock) {
             if (!active(token, session)) throw new CancellationException("Stale public session");
-            commit = plugin.sessions.appendRound(ConversationOwner.publicAi(), databaseId, rows,
+            commit = plugin.sessions.appendRound(stamp, rows,
                     profile.providerName(), profile.model(), () -> !stopped && activeRequestToken == token,
                     new ConversationRepository.Audit("public","public",profile.providerName(),profile.adapter().protocolId(),profile.model(),
                         requestVersions.getOrDefault(token,0L),current.cost(),pendingRefunds.containsKey(token)?pendingRefunds.get(token).charge().refundable:0,ChatManager.safeAuditParameters(com.google.gson.JsonParser.parseString(profile.nativeParameters()==null?"{}":profile.nativeParameters()).getAsJsonObject()).toString()));
@@ -591,7 +591,7 @@ public final class PublicAiManager {
     private void tell(LanguageManager language, CommandSender sender, String key) { sender.sendMessage(language.get(sender, key)); }
 
     private boolean deliveryValid(long session) {
-        synchronized (stateLock) { return !stopped && session == sessionId; }
+        synchronized (stateLock) { return !stopped && session == sessionGeneration; }
     }
 
     private record Message(String key, String... placeholders) {
@@ -830,33 +830,35 @@ public final class PublicAiManager {
 
     CompletableFuture<ConversationRef> clearHistory() { return changeSession(null, true); }
 
-    CompletableFuture<ConversationRef> switchSession(long id) { return changeSession(id, false); }
+    CompletableFuture<ConversationRef> switchSession(SessionTarget target) { return changeSession(target, false); }
 
     CompletableFuture<ConversationRef> newSession() { return changeSession(null, false); }
 
-    private CompletableFuture<ConversationRef> changeSession(Long target, boolean clear) {
+    private CompletableFuture<ConversationRef> changeSession(SessionTarget target, boolean clear) {
         return changeSession(target, clear, false);
     }
 
-    CompletableFuture<ConversationRef> deleteSession(long id) { return changeSession(id, false, true); }
+    CompletableFuture<ConversationRef> deleteSession(SessionTarget target) { return changeSession(target, false, true); }
 
-    private CompletableFuture<ConversationRef> changeSession(Long target, boolean clear, boolean delete) {
+    private CompletableFuture<ConversationRef> changeSession(SessionTarget target, boolean clear, boolean delete) {
         var owner = ConversationOwner.publicAi();
+        if (target != null && !target.key().owner().equals(owner))
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Not a public session"));
         List<PendingCharge> refunds;
         CompletableFuture<ConversationRepository.Session> change;
         synchronized (stateLock) {
             if (stopped || !initialized || loading) return CompletableFuture.failedFuture(new IllegalStateException("Public AI session is busy"));
             loading = true;
-            ++sessionId;
+            ++sessionGeneration;
             ++decisionId;
             cancelDecisionTimeoutLocked();
             refunds = invalidateRequests();
             activeRequestToken = null;
             decisionAdmins.clear();
-            if (delete) change = plugin.sessions.deleteConversation(owner, target).thenCompose(ref -> plugin.sessions.loadActiveSession(owner));
+            if (delete) change = plugin.sessions.deleteConversation(target).thenCompose(ref -> plugin.sessions.loadActiveSession(owner));
             else if (clear) change = plugin.sessions.deleteAllConversations(owner).thenCompose(ref -> plugin.sessions.loadActiveSession(owner));
             else if (target == null) change = plugin.sessions.createConversation(owner).thenCompose(ref -> plugin.sessions.loadActiveSession(owner));
-            else change = plugin.sessions.setActiveConversation(owner, target).thenCompose(rows -> plugin.sessions.loadActiveSession(owner));
+            else change = plugin.sessions.setActiveConversation(target).thenCompose(ref -> plugin.sessions.loadActiveSession(owner));
             if (clear) change = change.thenCompose(session -> plugin.sessions.setLocked(owner, false).thenApply(ignored -> session));
         }
         refundAll(refunds);
@@ -894,7 +896,7 @@ public final class PublicAiManager {
         List<PendingCharge> refunds;
         synchronized (stateLock) {
             if (stopped) return;
-            stopped = true; ++sessionId;
+            stopped = true; ++sessionGeneration;
             refunds = invalidateRequests();
             activeRequestToken = null;
         }

@@ -1,23 +1,16 @@
-# McAI 1.0.4
+# McAI 1.0.5
 
 Private and public AI conversations for Minecraft Paper and Folia, with persistent SQLite sessions, Java inventory menus, and Floodgate Bedrock forms. Supports Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini GenerateContent protocols.
 
-[Download 1.0.4](https://github.com/xiaobingkuai123/mcai/releases/tag/v1.0.4) · [Changes since 1.0.3](https://github.com/xiaobingkuai123/mcai/compare/v1.0.3...v1.0.4)
+## Features
 
-## What's new since the 1.0.3 release
+- **Chat privately or in public.** Choose an AI group and model option with `/ai chat deepseek low explain redstone`, or broadcast a shared answer with `/ai public chat explain redstone`.
+- **Keep separate conversations.** Create, rename, switch and review numbered SQLite sessions. Configure context limits and automatic titles.
+- **Control access and costs.** Assign plans by permission, set daily allowances and per-option prices, and offer point purchases through Vault.
+- **Customize the interface.** Configure Java inventory layouts and Bedrock forms separately. Both support English and Chinese player messages.
 
-| Area | 1.0.3 release | 1.0.4 |
-| --- | --- | --- |
-| Configuration | Most settings in `config.yml` | Five dedicated files for connections/runtime, AI groups, player plans, Java menus, and Bedrock forms |
-| Private AI selection | Fixed normal/advanced modes and thinking commands | Configurable groups/options with independent models, native parameters, display, and point costs; `/ai chat <group> <option> <message>` |
-| Model parameters | Built-in model capability rules and normalized thinking strengths | Native JSON parameters, typed thinking-control validation, arbitrary model IDs, and optional custom gateway controls |
-| Player benefits | Permission groups matched in file order | Unique priorities, single-parent inheritance, explicit group/option access, and plan-specific purchases, quotas, context, and session operations |
-| Menus | Fixed mode/session menus | Configurable Java and Bedrock appearance, stable action IDs, navigation, pagination, and protection against stale/duplicate actions |
-| Reload | Shared mutable settings | Validated configuration candidates; failed reloads preserve the accepted configuration and in-flight requests retain their accepted settings |
-| Storage | SQLite sessions and provider metadata | Transactional per-round request audits and endpoint-scoped opaque replay, while retaining existing stored messages |
-| Titles and streaming | Separate title behavior and earlier stream settings | Native DeepSeek titles, independent title parameters and protocol budgets, private newline/threshold thinking buffering, and public preview controls |
+[Download McAI 1.0.5](https://github.com/xiaobingkuai123/mcai/releases/tag/v1.0.5)
 
-The comparison is against the **published `v1.0.3` tag**, including the follow-up changes previously available only on `main`. Configuration requires manual transfer when upgrading; see below.
 
 ## Requirements and downloads
 
@@ -29,10 +22,10 @@ The release provides:
 
 | File | Purpose |
 | --- | --- |
-| `mcai-1.0.4-paper-zh_CN.jar` | Plugin with Chinese configuration comments/default templates; Paper/Folia loads Gson and SQLite JDBC |
-| `mcai-1.0.4-paper-en_US.jar` | Plugin with English configuration comments/default templates; Paper/Folia loads Gson and SQLite JDBC |
-| `mcai-1.0.4-sources.jar` | Java source archive |
-| `mcai-1.0.4-javadoc.jar` | Generated Java API documentation |
+| `mcai-1.0.5-paper-zh_CN.jar` | Plugin with Chinese configuration comments/default templates; Paper/Folia loads Gson and SQLite JDBC |
+| `mcai-1.0.5-paper-en_US.jar` | Plugin with English configuration comments/default templates; Paper/Folia loads Gson and SQLite JDBC |
+| `mcai-1.0.5-sources.jar` | Java source archive |
+| `mcai-1.0.5-javadoc.jar` | Generated Java API documentation |
 
 Install **one** plugin JAR. Both plugin variants contain Chinese and English player messages. Configuration template language is selected at build time; player language uses `language: auto` and `default-language` at runtime. Paper/Folia needs network access to download dependencies missing from its local cache.
 
@@ -40,15 +33,13 @@ For a self-contained dependency build, download the source and run the build scr
 
 ## Installation and upgrade
 
-1. Stop the server and back up the entire `plugins/McAI/` directory, especially `sessions.db` and `dayuse.yml`.
+1. Stop the server and back up the entire `plugins/McAI/` directory, especially the configured database (`sessions.db` on 1.0.4 or `conversations.db` on new installations) and `dayuse.yml`.
 2. Replace the plugin JAR, leaving only one McAI plugin JAR in `plugins/`.
 3. For a new installation, start with an empty McAI data directory; the plugin generates all five configuration files together.
-4. For an existing installation, manually prepare all five current configuration files using either the [Chinese templates](src/main/resources) or the [English templates](src/main/config/en_US). Transfer credentials, endpoints, models, prompts, costs, permissions, and appearance settings from your backup. Preserve the database and point data.
+4. **Upgrading from 1.0.4:** keep your five configuration files and point data. Set `ai.sessions.database.file` to an unused filename (new default: `conversations.db`). Do not rename the old database to this path. The schema has changed: incompatible databases prevent startup, and history is not migrated. Keep the old database for rollback. Compare the [Chinese](src/main/resources) or [English](src/main/config/en_US) templates to enable optional menu features.
 5. Restart and review startup validation errors before use. Later supported changes can use `/ai reload`; database filename and busy timeout require a restart.
 
-**Upgrading from 1.0.3:** move fixed private modes and `points.*-cost` into `groups.yml` options and their `cost-points`. Move `permissions.groups`, daily allowances, purchase rules, private context limits, and session permissions into `permissions.yml` plans. Global transport settings now live under `ai.request`, and menu settings live exclusively in `gui/java.yml` and `gui/bedrock.yml`. Replace old normalized thinking settings with explicit native protocol parameters. Update player commands to `/ai chat <group> <option> <message>`.
-
-There is no automatic conversion or migration of old files/keys. Existing administrator files are never overwritten. A nonempty installation missing any of the five required files is rejected with the missing filenames. SQLite messages are retained and the audit table is created incrementally; historical rounds are not assigned fabricated audit data. Legacy YAML histories from versions before SQLite are not imported automatically.
+Existing configuration files are never overwritten. A nonempty installation missing any required configuration file is rejected. If upgrading from 1.0.3 or earlier, first review the [1.0.4 configuration changes](https://github.com/xiaobingkuai123/mcai/releases/tag/v1.0.4).
 
 ## Configuration
 
@@ -102,7 +93,40 @@ Private streams use BossBar previews and optional buffered thinking text. Public
 
 Reload validates a complete candidate before publishing it. Invalid candidates retain the previous configuration. Accepted requests keep their transport, model, parameters, quota/context policy, and output resources. Stale menus/inputs ask the player to refresh. Retired resource generations are released after their active requests and background tasks finish.
 
-Java layouts center content rows and support up to six rows; decoration fills unused border slots. Styles cascade from defaults through category/menu/action/navigation/group/option/button overrides. `button-order` uses stable action IDs. Bedrock uses native single-column forms. Fixed content slots are unsupported.
+### Inventory layout and Bedrock routing
+
+In `gui/java.yml`, `defaults.layout` is inherited field by field by `menus.<id>.layout`, including `options` → `options-<group>`. Existing files need no rewrite: without layout settings the symmetric seven-column layout remains. Local `rows.min/max` win over local `min-rows/max-rows`; a more specific menu wins over defaults. Example under `menus.main`:
+
+```yaml
+layout:
+  rows: {mode: FIXED, fixed: 5}
+  order: CENTER_OUT
+  alignment: {horizontal: CENTER, vertical: CENTER, align-incomplete-lines: true}
+  spacing: {horizontal: 1, vertical: 0}
+  fixed-slots: {chat: 10, back: 40}
+```
+
+`AUTO` uses the smallest fitting height (1–6 rows). `page-size` caps automatic entries; `stable-page-height` keeps the last page full height. `button-order` uses existing IDs.
+
+`order` controls placement sequence; `alignment.horizontal` and `alignment.vertical` position content independently. `CENTER_OUT` starts from the center of the aligned line, not the entire chest. For three buttons in seven usable slots, with no gaps or obstacles and `align-incomplete-lines: true`:
+
+```text
+ROW        + LEFT    1 2 3 · · · ·
+ROW        + CENTER  · · 1 2 3 · ·
+CENTER_OUT + LEFT    3 1 2 · · · ·
+CENTER_OUT + CENTER  · · 3 1 2 · ·
+CENTER_OUT + RIGHT   · · · · 3 1 2
+```
+
+For centered content, use `CENTER` on both axes with `CENTER_OUT` as above. `align-incomplete-lines` controls whether short lines align independently. The center choice is deterministic even when symmetry is impossible (left-middle first for an even grid). Fixed slots, navigation, padding and available space can shift the result away from the geometric center of the chest.
+
+Spacing counts empty slots: 0 is compact, 1 leaves one slot, and 2 leaves two. Within a row the grid uses a fixed stride, so fixed or reserved slots can skip grid positions and lower page capacity even if other free slots meet the minimum gap. Gaps between rows may grow around obstacles. In `COLUMN` mode the same rules apply within and between columns.
+
+Known zero-based fixed buttons repeat outside pagination, reserve space even when hidden and never grant access. Global fixed IDs apply only to menus supporting them; unknown IDs are configuration errors. Use `previous`, `next`, `back`, `close` for navigation. In `menus.sessions-book-volumes.layout.fixed-slots`, `session-entry: 13` fixes the current volume's book button on every volume. Dynamic session and message rows cannot be fixed. Decoration fills only unused borders.
+
+A layout may have zero automatic slots when every possible content button for that menu has a fixed slot; navigation still needs room. Menus with dynamic session or message rows still require automatic slots. The main menu shows Close when enabled but has no Back button; Previous appears only after the first page.
+
+In `gui/bedrock.yml` set `gui-selection.enabled: true` to use inventories for `KEYBOARD_MOUSE` and, only for unknown input, `WINDOWS` (UWP/WIN32). `INPUT` and `DEVICE` inspect one field; `ANY` needs one match, `ALL` needs both. Only inconclusive decisions use `fallback` (`BEDROCK` or `JAVA`). Floodgate reports may not track live device changes. Identity, language and native text prompts remain independent. Reload with `/ai reload` and reopen menus.
 
 ### Request audits
 
@@ -111,11 +135,11 @@ Each stored round writes a `round_audits` row in the same transaction as its mes
 Administrators can inspect the database with a read-only SQLite connection:
 
 ```sql
-SELECT c.owner_type,c.owner_key,c.history_no,a.first_sequence,a.last_sequence,
+SELECT c.owner_type,c.owner_key,c.session_no,a.first_sequence,a.last_sequence,
        a.group_id,a.option_id,a.connection_id,a.protocol,a.model,a.config_version,
        a.listed_points,a.charged_points,a.parameters_json
-FROM round_audits a JOIN conversations c ON c.id=a.conversation_id
-ORDER BY a.id DESC LIMIT 100;
+FROM round_audits a JOIN conversations c USING(owner_type,owner_key,session_no)
+ORDER BY a.created_at DESC LIMIT 100;
 ```
 
 ## Commands and permissions
@@ -128,12 +152,13 @@ Use `/ai` for the main menu and `/ai help` for current command help. For example
 /ai session
 /ai session list [page]
 /ai session new
-/ai session open [--id] <number>
-/ai session rename [--id] <number> <name>
-/ai session delete [--id] <number>
-/ai session view [--id] <number>
+/ai session open <number>
+/ai session rename <number> <name>
+/ai session delete <number>
+/ai session view <number>
 /ai session clear
-/ai admin session view --id <ID> [page]
+/ai session view <number> <player|UUID|@public|@console> [page]
+/ai session open <number> <player|UUID>
 /ai buy [amount]
 /ai clear
 /ai public chat <message>
@@ -150,9 +175,16 @@ Use `/ai` for the main menu and `/ai help` for current command help. For example
 | `mcai.use` | Everyone | Plugin/private AI commands |
 | `mcai.public.use` | Everyone | Public AI, also subject to plan access |
 | `mcai.admin` | Operators | Administrative commands |
-| `mcai.admin.session.view` | Operators | Read-only review of any session by internal ID |
 | `mcai.group.vip` | Disabled | Match the example VIP plan |
 | `mcai.group.admin` | Operators | Match the example administrator plan |
+
+## Session numbers, review and switching
+
+`/ai session open 1` switches your active session. `/ai session view 1` shows its messages without switching. `rename 1 <name>` and `delete 1` operate on your own sessions only. Use positive decimal numbers. Personal operations follow the effective permission plan.
+
+SQLite uses `(owner_type, owner_key, session_no)` as the primary key. Players (UUID), the console and Public AI each receive the lowest unused number starting at 1. Messages and round audits extend this key with their sequence. Deferred actions carry a generation guard so a reused number cannot receive a stale reply, title or deletion.
+
+Only `mcai.admin` and the server console can specify a target. Use an exact online name or a full UUID (including offline players). `/ai session view 2 Steve [page]` reviews eight messages per page without creating or activating a session. `@public` and `@console` select server sessions for review. `/ai session open 2 Steve` changes **Steve’s** active session, not the administrator’s. Busy players cannot be switched. The console may omit the target to view or open its own session.
 
 ## Build and validation
 
@@ -174,7 +206,7 @@ bash build.sh zh_CN bundled
 bash build.sh en_US bundled
 ```
 
-`paper` produces `target/mcai-1.0.4-paper.jar`, declaring Gson and SQLite JDBC for server loading. **For a self-contained dependency version, run either script with `bundled`** to produce `target/mcai-1.0.4.jar` with both libraries included. Paper API and optional server integrations remain provided by the server. Each build cleans `target/`; copy artifacts before building another combination. The release publishes the two Paper plugin variants, sources, and Javadoc; bundled plugin variants are built locally as needed.
+`paper` produces `target/mcai-1.0.5-paper.jar`, declaring Gson and SQLite JDBC for server loading. **For a self-contained dependency version, run either script with `bundled`** to produce `target/mcai-1.0.5.jar` with both libraries included. Paper API and optional server integrations remain provided by the server. Each build cleans `target/`; copy artifacts before building another combination. The release publishes the two Paper plugin variants, sources, and Javadoc; bundled plugin variants are built locally as needed.
 
 For direct Maven builds:
 
@@ -185,21 +217,22 @@ mvn -B -ntp -Ppaper-libraries -Dmcai.config.directory=src/main/config/en_US clea
 
 `validate-variants.ps1` builds all four language/dependency combinations, runs the regression suite for each, and checks resource uniqueness, exact configuration contents, and dependency packaging. Generated logs and artifacts stay under `validation-artifacts/` locally.
 
-This version has passed real-server testing. Automated regression tests also cover protocol bodies, configuration, accounting, storage, reload behavior, and menu logic.
-
-## Session numbers and read-only review
-
-`/ai session open 1`, `view 1`, `rename 1 <name>`, and `delete 1` address the current player's **display number**. `#1` means exactly the same thing. A missing display number never falls back to a database ID. `open` switches the active session; `view` only displays messages. The normal commands, including those executed by administrators, remain restricted to the caller's own sessions and the applicable session-operation permissions.
-
-For a stable reference, all players can use `/ai session open --id 105`, `view --id 105`, `rename --id 105 <name>`, or `delete --id 105`. Only this position of `--id` is supported. **Compatibility change:** older plain numeric arguments could mean database IDs; update scripts that depend on this behavior to use `--id` explicitly.
-
-Display numbers are unique within `(owner_type, owner_key)` and new sessions receive the smallest unused positive number. Existing numbers and database relationships are preserved. Global internal IDs keep SQLite AUTOINCREMENT semantics and are never reused. Confirmations, GUI actions, request tokens, title tasks, and chat context references retain internal IDs, so reuse of a display number cannot redirect an old action to a new session.
-
-Ordinary help and completion emphasize display numbers. Any player can use `--id` for their own sessions, subject to operation permissions. Completion hints may briefly be stale; execution checks ownership and permissions again.
-
-Administrators and the console can run `/ai admin session view --id 105 [page]`. Permission `mcai.admin.session.view` defaults to operators and is a child of `mcai.admin`; explicit denial is respected. This independent entry reviews player, Public AI, and console sessions by global internal ID. It prints scope, available online player name plus UUID, display number, internal ID, title, timestamps, provider/model/title status and messages (eight records per page). Offline players retain their UUID without an offline profile lookup. This text view has no write actions and never creates or activates a session or loads chat context. It does not grant cross-owner editing or deletion.
-
+Automated regression tests cover protocol bodies, configuration, accounting, storage, reload behavior, and menu logic.
 
 ## License
 
 [GNU General Public License v3.0](LICENSE).
+
+## McAI 1.0.5 — changes since 1.0.4
+
+McAI 1.0.5 has been tested on a live Minecraft server.
+
+**Before upgrading:** stop the server and back up `plugins/McAI/`, including `sessions.db` (or your custom database) and `dayuse.yml`. Set `ai.sessions.database.file` to a new, unused filename such as `conversations.db`. Keep the old database for rollback. The plugin rejects incompatible schemas and does not migrate history. Existing configuration files are not overwritten.
+
+- **Sessions:** storage now identifies a conversation by owner type, owner key and session number instead of a global ID. Each owner still gets the lowest free positive number. Delayed replies, titles and menu actions cannot affect a replacement session that reuses a number.
+- **Administration:** replace `/ai admin session view --id …` with `/ai session view <number> <player|UUID|@public|@console> [page]`. Viewing does not switch sessions. `/ai session open <number> <player|UUID>` switches the target player's active session. Both targeted commands require `mcai.admin` or the console. The separate `mcai.admin.session.view` permission was removed; do not grant full admin access just to restore read-only review.
+- **Java menus:** configure row count, alignment, placement order, spacing, fixed buttons and pagination in `gui/java.yml`. Layouts inherit defaults and can be customized per menu or AI group.
+- **Bedrock menus:** opt into `gui-selection` in `gui/bedrock.yml` to choose inventory menus or forms by Floodgate input method and device, with a fallback for missing metadata.
+- **Messages:** English and Chinese messages now use consistent colors to distinguish results, warnings and errors.
+
+[Full comparison: v1.0.4 → v1.0.5](https://github.com/xiaobingkuai123/mcai/compare/v1.0.4...v1.0.5)

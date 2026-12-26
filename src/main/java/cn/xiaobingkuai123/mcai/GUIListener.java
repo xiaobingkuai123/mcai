@@ -39,6 +39,8 @@ public class GUIListener implements Listener {
     }
 
     static void openConfirmation(McAI plugin, Player player, ClearConfirmHolder.Action action, long decisionId) {
+        boolean bedrock=plugin.shouldUseBedrockGui(player);
+        Runnable back=()->GroupMenus.main(plugin,player,0,bedrock);
         boolean decision=action==ClearConfirmHolder.Action.PUBLIC_RESET_DECISION;
         var entries=List.of(
             new GroupMenus.Entry("confirm",decision?"lang:public-ai-accept":"lang:clear-confirm-yes",List.of(),()->{
@@ -47,9 +49,9 @@ public class GUIListener implements Listener {
                 else if(plugin.economyManager.sessionAllowed(player,"clear"))plugin.clearPlayerHistory(player.getUniqueId());
                 player.closeInventory();
             }),new GroupMenus.Entry("cancel",decision?"lang:public-ai-reject":"lang:clear-confirm-no",List.of(),()->{
-                if(decision)plugin.publicAiManager.resolveAdminDecision(player,decisionId,false);else GroupMenus.main(plugin,player);
+                if(decision)plugin.publicAiManager.resolveAdminDecision(player,decisionId,false);else back.run();
             }));
-        GroupMenus.show(plugin,player,decision?"public-decision":"clear-confirm",decision?"lang:public-ai-decision-title":"lang:public-ai-personal-confirm",entries,0,()->GroupMenus.main(plugin,player));
+        GroupMenus.show(plugin,player,decision?"public-decision":"clear-confirm",decision?"lang:public-ai-decision-title":"lang:public-ai-personal-confirm","",entries,0,back,bedrock);
     }
 
 }

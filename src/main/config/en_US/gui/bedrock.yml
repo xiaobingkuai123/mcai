@@ -1,6 +1,19 @@
 # Cache styles and static display templates for this configuration version; dynamic content stays current.
 cache:
   enabled: true
+# Menu presentation only; identity, language and native text inputs are unchanged.
+gui-selection:
+  # Off by default. Enable to route keyboard/mouse users to inventories.
+  enabled: false
+  # INPUT, DEVICE, ANY, ALL or PREFER_INPUT (consult device only for unknown input).
+  strategy: PREFER_INPUT
+  # Java matches: KEYBOARD_MOUSE, TOUCH, CONTROLLER, VR. Empty matches none.
+  input-modes: [KEYBOARD_MOUSE]
+  # WINDOWS (UWP/WIN32), ANDROID (GOOGLE), IOS, OSX, AMAZON, GEARVR, HOLOLENS,
+  # DEDICATED, TVOS, PS4, NX, XBOX, WINDOWS_PHONE. Floodgate data may not update live.
+  device-os: [WINDOWS]
+  # Undecidable results: BEDROCK (native forms) or JAVA (inventory).
+  fallback: BEDROCK
 # --------------------------------
 # McAI Bedrock Form Configuration
 #

@@ -12,17 +12,7 @@ public class PlayerQuitListener implements Listener {
     public void onPlayerJoin(PlayerJoinEvent event) {
         var player = event.getPlayer();
         UUID id = player.getUniqueId();
-        long generation = plugin.playerHistoryGeneration(id);
-        plugin.sessions.getActiveConversation(ConversationOwner.player(id)).whenComplete((session, error) -> {
-            if (error != null || !plugin.isEnabled()) return;
-            plugin.schedulerAdapter.runTask(player, () -> {
-                if (!player.isOnline() || !player.hasPermission("mcai.use")) return;
-                synchronized (plugin.playerHistoryLock(id)) {
-                    if (plugin.playerHistoryGeneration(id) != generation || plugin.activePlayerRequests.containsKey(id)) return;
-                    plugin.activeSessionIds.put(id, session.id());
-                }
-            });
-        });
+        if (player.hasPermission("mcai.use")) plugin.sessions.getActiveConversation(ConversationOwner.player(id));
     }
 
     @EventHandler
@@ -38,7 +28,6 @@ public class PlayerQuitListener implements Listener {
 
         synchronized (plugin.playerHistoryLock(playerId)) {
             plugin.invalidatePlayerRequests(playerId);
-            plugin.activeSessionIds.remove(playerId);
         }
         plugin.sessionViews.remove(playerId);
         plugin.rateLimiter.remove(playerId);
@@ -46,6 +35,7 @@ public class PlayerQuitListener implements Listener {
         plugin.sessionRenameInputs.remove(playerId);
         plugin.selectedChatMode.remove(playerId);
         plugin.inputVersions.remove(playerId);
+        plugin.purchaseInputs.remove(playerId);
 
     }
 }

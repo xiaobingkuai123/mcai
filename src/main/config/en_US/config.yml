@@ -4,7 +4,7 @@
 # Private and public AI conversations for Paper / Folia servers.
 # Connections and global settings live here; see groups.yml for model options and permissions.yml for player plans.
 # The five-file configuration set is generated only for an empty installation; existing files are not automatically overwritten.
-# Back up sessions.db and dayuse.yml before changes; do not delete data files to update configuration.
+# Back up conversations.db and dayuse.yml before changes; do not delete data files to update configuration.
 #
 # GitHub: https://github.com/xiaobingkuai123/mcai
 # --------------------------------
@@ -82,7 +82,7 @@ ai:
     database:
       # SQLite file path relative to the plugin data directory; the file must remain inside that directory.
       # The database opens at plugin startup. Restart after changing this path or the busy timeout below.
-      file: sessions.db
+      file: conversations.db
       # SQLite lock busy timeout in milliseconds.
       busy-timeout-ms: 5000
     title:

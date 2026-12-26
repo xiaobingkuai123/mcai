@@ -147,7 +147,7 @@ class ConfigurationLifecycleTest {
              var titles = new ConversationTitleService(sessions, Logger.getAnonymousLogger())) {
             var old = plugin.runtime; var request = plugin.acquireConfiguration();
             var owner = ConversationOwner.console(); var ref = sessions.getActiveConversation(owner).join();
-            var claim = titles.claim(owner, ref.id(), "Question", 28).join();
+            var claim = titles.claim(ref.stamp(), "Question", 28).join();
             var settings = new ConversationTitleService.Settings(ConversationTitleService.Mode.SAME_MODEL, 28, 128, null, null, java.util.Map.of());
             var target = new ConversationTitleService.Target("fixture", new cn.xiaobingkuai123.mcai.adapter.OpenAIAdapter(5),
                     "http://127.0.0.1:" + server.getAddress().getPort(), "fixture-key", "fixture-model", null);
@@ -155,7 +155,7 @@ class ConfigurationLifecycleTest {
             assertTrue(entered.await(5, TimeUnit.SECONDS));
             plugin.refreshConfigurationCache(); request.close(); assertFalse(old.resourcesClosed());
             release.countDown();
-            assertEquals("Completed title", ConversationTitleServiceTest.finished(sessions, owner, ref.id(), "READY").title());
+            assertEquals("Completed title", ConversationTitleServiceTest.finished(sessions, owner, ref.stamp(), "READY").title());
             assertTrue(old.resourcesClosed()); assertTrue(old.http.awaitTermination(java.time.Duration.ofSeconds(5)));
         } finally { release.countDown(); server.stop(0); plugin.runtime.retire(); }
     }

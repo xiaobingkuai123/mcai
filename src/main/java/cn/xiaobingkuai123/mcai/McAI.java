@@ -33,7 +33,6 @@ public class McAI extends JavaPlugin {
     final Map<UUID, Object> sessionViews = new ConcurrentHashMap<>();
     ConversationRepository sessions;
     ConversationTitleService titles;
-    final Map<UUID, Long> activeSessionIds = new ConcurrentHashMap<>();
     private final Map<UUID, Object> playerHistoryLocks = new ConcurrentHashMap<>();
     private final Map<UUID, Long> playerHistoryGenerations = new ConcurrentHashMap<>();
     Object playerHistoryLock(UUID id) { return playerHistoryLocks.computeIfAbsent(id, ignored -> new Object()); }
@@ -62,6 +61,7 @@ public class McAI extends JavaPlugin {
 
     final Map<UUID, String> waitingInputType = new ConcurrentHashMap<>();
     final java.util.Map<UUID, java.util.function.Consumer<String>> sessionRenameInputs = new java.util.concurrent.ConcurrentHashMap<>();
+    final Map<UUID, java.util.function.IntConsumer> purchaseInputs=new ConcurrentHashMap<>();
     final Map<UUID, Long> inputVersions=new ConcurrentHashMap<>();
     final Map<UUID, String> selectedChatMode = new ConcurrentHashMap<>();
 
@@ -87,7 +87,7 @@ public class McAI extends JavaPlugin {
         refreshConfigurationCache();
 
         var databasePath = getDataFolder().toPath().toAbsolutePath().normalize();
-        var databaseFile = databasePath.resolve(getConfig().getString("ai.sessions.database.file", "sessions.db")).normalize();
+        var databaseFile = databasePath.resolve(getConfig().getString("ai.sessions.database.file", "conversations.db")).normalize();
         if (!databaseFile.startsWith(databasePath) || databaseFile.equals(databasePath)) {
             throw new IllegalArgumentException("ai.sessions.database.file must be inside the plugin data folder");
         }
@@ -100,9 +100,13 @@ public class McAI extends JavaPlugin {
             schedulerAdapter.runTask(getServer().getConsoleSender(), () -> getServer().getPluginManager().disablePlugin(this));
             return null;
         });
-        if (Bukkit.getPluginManager().getPlugin("floodgate") != null) {
-            floodgateApi = FloodgateApi.getInstance();
-            floodgateEnabled = true;
+        if (Bukkit.getPluginManager().isPluginEnabled("floodgate")) {
+            try {
+                floodgateApi = FloodgateApi.getInstance();
+                floodgateEnabled = floodgateApi != null;
+            } catch (RuntimeException | LinkageError unavailable) {
+                getLogger().warning("Floodgate API unavailable; using Java menus");
+            }
         }
         economyManager = new EconomyManager(this);
         titles = new ConversationTitleService(sessions, getLogger());
@@ -139,13 +143,13 @@ public class McAI extends JavaPlugin {
         if (economyManager != null) economyManager.closeAndSave();
         if (titles != null) titles.close();
         if (sessions != null) sessions.close();
-        activeSessionIds.clear();
         rateLimiter.close();
         waitingInputType.clear();
         selectedChatMode.clear();
         inputVersions.clear();
         sessionViews.clear();
         sessionRenameInputs.clear();
+        purchaseInputs.clear();
         synchronized (this) {
             configurationStopped = true;
             if (runtime != null) runtime.shutdown();
@@ -287,7 +291,25 @@ public class McAI extends JavaPlugin {
     }
 
     public boolean isBedrockPlayer(Player player) {
-        return floodgateEnabled && floodgateApi.isFloodgatePlayer(player.getUniqueId());
+        try {
+            return floodgateEnabled && Bukkit.getPluginManager().isPluginEnabled("floodgate")
+                    && floodgateApi.isFloodgatePlayer(player.getUniqueId());
+        } catch (RuntimeException | LinkageError unavailable) { return false; }
+    }
+
+    boolean shouldUseBedrockGui(Player player) {
+        if (!isBedrockPlayer(player)) return false;
+        var policy = runtime.guiSelection;
+        if (!policy.enabled()) return true;
+        String input = null, device = null;
+        try {
+            var info = floodgateApi.getPlayer(player.getUniqueId());
+            if (info != null) {
+                input = FloodgateMetadata.input(info);
+                device = FloodgateMetadata.device(info);
+            }
+        } catch (RuntimeException | LinkageError unavailable) { /* apply configured fallback */ }
+        return policy.useBedrock(true, input, device);
     }
 
     java.util.concurrent.CompletableFuture<ConversationRef> clearConsoleHistory() {
@@ -298,7 +320,6 @@ public class McAI extends JavaPlugin {
     java.util.concurrent.CompletableFuture<ConversationRef> clearPlayerHistory(UUID id) {
         synchronized (playerHistoryLock(id)) {
             invalidatePlayerRequests(id);
-            activeSessionIds.remove(id);
             PlayerStreamOutput output = activeStreamOutputs.remove(id);
             if (output != null) {
                 Player owner = getServer().getPlayer(id);
@@ -312,8 +333,9 @@ public class McAI extends JavaPlugin {
     }
 
     void openNextRoundPrompt(Player player) {
-        GroupMenus.show(this,player,"round-limit","lang:round-limit-title",List.of(
-            new GroupMenus.Entry("new","lang:round-limit-next",List.of(),()->new SessionMenus(this,player,ConversationOwner.player(player.getUniqueId())).create()),
-            new GroupMenus.Entry("cancel","lang:round-limit-cancel",List.of(),player::closeInventory)),0,player::closeInventory);
+        boolean bedrock=shouldUseBedrockGui(player);
+        GroupMenus.show(this,player,"round-limit","lang:round-limit-title","",List.of(
+            new GroupMenus.Entry("new","lang:round-limit-next",List.of(),()->new SessionMenus(this,player,ConversationOwner.player(player.getUniqueId()),bedrock,player::closeInventory).create()),
+            new GroupMenus.Entry("cancel","lang:round-limit-cancel",List.of(),player::closeInventory)),0,player::closeInventory,bedrock);
     }
 }
