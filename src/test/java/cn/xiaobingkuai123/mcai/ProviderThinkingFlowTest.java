@@ -48,7 +48,7 @@ class ProviderThinkingFlowTest {
             String path = adapter instanceof GeminiAdapter ? "/v1beta/models/m:generateContent" : "/";
             HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + path))
                     .timeout(Duration.ofSeconds(5)).POST(HttpRequest.BodyPublishers.ofString("{}" )).build();
-            return AiStreamClient.send(client, adapter, request, listener);
+            return AiStreamClient.send(client, adapter, request, listener, usage -> {}, new RequestLifecycle());
         } finally { server.stop(0); }
     }
     static class PublicFlow {
@@ -155,7 +155,7 @@ class ProviderThinkingFlowTest {
         var flow = new PublicFlow(new DeepSeekAdapter(5));
         PublicAiManager.acceptPublicDelta(flow.profile, flow.bars, new AiStreamClient.Delta("wrong", "", AiStreamClient.EventType.OPENAI_REASONING_SUMMARY));
         flow.bars.refresh(List.of(flow.recipient.player)); flow.scheduler.run(); assertFalse(flow.title().contains("wrong"));
-        PublicAiManager.acceptPublicDelta(flow.profile, flow.bars, new AiStreamClient.Delta("raw", ""));
+        PublicAiManager.acceptPublicDelta(flow.profile, flow.bars, new AiStreamClient.Delta("raw", "", AiStreamClient.EventType.RAW_REASONING));
         flow.bars.refresh(List.of(flow.recipient.player)); flow.scheduler.run(); assertFalse(flow.title().contains("raw"));
         flow.bars.close(); flow.scheduler.run();
         PublicAiManager.acceptPublicDelta(flow.profile, flow.bars, new AiStreamClient.Delta("", "late", AiStreamClient.EventType.FINAL_ANSWER));
@@ -202,7 +202,7 @@ class ProviderThinkingFlowTest {
             +event("{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"answer\"}}")
             +event("{\"type\":\"content_block_stop\",\"index\":1}")
             +event("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}")+event("{\"type\":\"message_stop\"}");
-        var deltas=new ArrayList<AiStreamClient.Delta>(); var a=new AnthropicAdapter(5);
+        var deltas=new ArrayList<AiStreamClient.Delta>(); var a=new AnthropicAdapter(5, "2023-06-01");
         var response=stream(a,data,deltas::add); assertNull(response.reasoning()); assertEquals("answer",response.content());
         assertEquals("opaque+/=",response.contentBlocks().get(0).signature());
         assertTrue(deltas.stream().noneMatch(d->(d.content()+d.reasoning()).contains("opaque")));

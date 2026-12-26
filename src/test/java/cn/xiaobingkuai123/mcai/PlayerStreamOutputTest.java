@@ -35,10 +35,10 @@ class PlayerStreamOutputTest {
         final PlayerStreamOutput output;
         Fixture() { this(0); }
         Fixture(int bufferPoints) {
-            output = new PlayerStreamOutput(null, player, scheduler, enabled::get, k -> k,
+            output = new PlayerStreamOutput(player, scheduler, enabled::get, k -> k,
                     () -> {}, java.util.logging.Logger.getAnonymousLogger(), 1000, 48, true, 0, bufferPoints);
         }
-        void reasoning(String text){output.accept(new AiStreamClient.Delta(text,""));}
+        void reasoning(String text){output.accept(new AiStreamClient.Delta(text,"", AiStreamClient.EventType.RAW_REASONING));}
     }
     @Test void earlyFlushUsesRealNewlinesOrTheConfiguredCodePointThreshold() {
         var auto = new Fixture();
@@ -72,7 +72,7 @@ class PlayerStreamOutputTest {
     }
     @Test void finishFlushesRemainingBeforeSeparateAnswerWithoutRepeatingSummaryOrLabels(){
         var f=new Fixture();f.reasoning("first\n");f.scheduler.run();f.reasoning("last");
-        f.output.accept(new AiStreamClient.Delta("","preview answer"));
+        f.output.accept(new AiStreamClient.Delta("","preview answer", AiStreamClient.EventType.FINAL_ANSWER));
         f.output.finish("final answer","first\nlast");f.output.finish("duplicate","duplicate");f.scheduler.run();
         assertEquals(List.of("reasoning-summary-label","first","last","answer-label","final answer"),f.messages);
     }
@@ -111,6 +111,6 @@ class PlayerStreamOutputTest {
 
     @Test void invalidationSuppressesQueuedFinalAnswerBeforeEntityTaskRuns() {
         var f=new Fixture(); f.output.finish("stale answer",null); f.enabled.set(false); f.scheduler.run();
-        assertTrue(f.messages.isEmpty()); assertThrows(CancellationException.class,()->f.output.accept(new AiStreamClient.Delta("","late")));
+        assertTrue(f.messages.isEmpty()); assertThrows(CancellationException.class,()->f.output.accept(new AiStreamClient.Delta("","late", AiStreamClient.EventType.FINAL_ANSWER)));
     }
 }

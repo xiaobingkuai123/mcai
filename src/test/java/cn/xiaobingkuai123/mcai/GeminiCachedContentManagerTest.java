@@ -17,19 +17,19 @@ class GeminiCachedContentManagerTest {
         var prefix=List.of(new ApiAdapter.Message("system","prompt"),new ApiAdapter.Message("user","hello"),new ApiAdapter.Message("assistant","world"));
         try(var client=HttpClient.newHttpClient(); var manager=new GeminiCachedContentManager(client,5,now::get)) {
             try(var pool=Executors.newFixedThreadPool(12)) {
-                var tasks=java.util.stream.IntStream.range(0,50).<Callable<String>>mapToObj(i->()->manager.getOrCreate(url,"key","m",prefix)).toList();
+                var tasks=java.util.stream.IntStream.range(0,50).<Callable<String>>mapToObj(i->()->manager.getOrCreate(url,"key","m",prefix, null)).toList();
                 for(var f:pool.invokeAll(tasks)) assertEquals("cachedContents/cache1",f.get());
             }
             assertEquals(1,creates.get());
-            manager.getOrCreate(url,"other","m",prefix);manager.getOrCreate(url,"key","other-model",prefix);manager.getOrCreate(url+"/other","key","m",prefix);
+            manager.getOrCreate(url,"other","m",prefix, null);manager.getOrCreate(url,"key","other-model",prefix, null);manager.getOrCreate(url+"/other","key","m",prefix, null);
             assertEquals(4,creates.get());
             now.set(TimeUnit.SECONDS.toNanos(3595));manager.cleanup();assertEquals(0,manager.size());
-            String resource=manager.getOrCreate(url,"key","m",prefix);assertEquals(5,creates.get());
+            String resource=manager.getOrCreate(url,"key","m",prefix, null);assertEquals(5,creates.get());
             var attempts=new ArrayList<String>();
             assertEquals("inline",manager.withFallback(resource,r->{attempts.add(r);if(r!=null)throw new AiStreamClient.ApiHttpException(404);return "inline";},()->false));
             assertEquals(Arrays.asList(resource,null),attempts);assertEquals(0,manager.size());
             assertThrows(AiStreamClient.ApiHttpException.class,()->manager.withFallback(resource,r->{throw new AiStreamClient.ApiHttpException(404);},()->true));
-            fail.set(true);assertNull(manager.getOrCreate(url,"key","m",prefix));assertEquals(0,manager.size());
+            fail.set(true);assertNull(manager.getOrCreate(url,"key","m",prefix, null));assertEquals(0,manager.size());
             var adapter=new GeminiAdapter(5);
             var messages=new ArrayList<>(prefix);messages.add(new ApiAdapter.Message("user","new"));
             String inline=BatchFixRegressionTest.body(adapter.buildRequest(url, "key", "gemini-2.5-flash", messages, ApiRequestOptions.nativeRequest(5, 0, false, false, null, false, "{}")));
@@ -59,7 +59,7 @@ class GeminiCachedContentManagerTest {
     }
 
     @Test void closePreventsFurtherCreation() {
-        var manager=new GeminiCachedContentManager(null,1);manager.close();assertNull(manager.getOrCreate("http://localhost","key","m",List.of(new ApiAdapter.Message("system","s"))));assertEquals(0,manager.size());
+        var manager=new GeminiCachedContentManager(null,1);manager.close();assertNull(manager.getOrCreate("http://localhost","key","m",List.of(new ApiAdapter.Message("system","s")), null));assertEquals(0,manager.size());
     }
 
     @Test void cachedGeminiHistoryPreservesThoughtPartsAndOpaqueSignatureAttachment() throws Exception {
@@ -76,7 +76,7 @@ class GeminiCachedContentManagerTest {
             var prefix = List.of(new ApiAdapter.Message("user", "q"),
                     new ApiAdapter.Message("assistant", "summary", "gemini_thought", null),
                     new ApiAdapter.Message("assistant", "answer", "gemini_text", "opaque"));
-            assertEquals("cachedContents/signed", manager.getOrCreate("http://127.0.0.1:" + server.getAddress().getPort(), "key", "m", prefix));
+            assertEquals("cachedContents/signed", manager.getOrCreate("http://127.0.0.1:" + server.getAddress().getPort(), "key", "m", prefix, null));
             var json = com.google.gson.JsonParser.parseString(captured.get()).getAsJsonObject();
             var parts = json.getAsJsonArray("contents").get(1).getAsJsonObject().getAsJsonArray("parts");
             assertEquals(2, parts.size());

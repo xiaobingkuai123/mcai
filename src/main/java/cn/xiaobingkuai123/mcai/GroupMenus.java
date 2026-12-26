@@ -209,8 +209,7 @@ final class GroupMenus {
                 String name=display.name()==null?render.apply(entry.label()):display.name();
                 var lore=display.lore()==null?entry.lore().stream().map(render).toList():display.lore();
                 String finalName=MenuPresentationCache.substitute(name,values);
-                var finalLore=new ArrayList<String>();
-                for(String line:lore)finalLore.addAll(Arrays.asList(MenuPresentationCache.substitute(line,values).split("\\R",-1)));
+                var finalLore=MenuStyle.lines(lore,values);
                 if(display.name()==null||display.lore()==null||!name.equals(finalName)||!lore.equals(finalLore)) {
                     var meta=item.getItemMeta();meta.setDisplayName(finalName);meta.setLore(finalLore);item.setItemMeta(meta);
                 }

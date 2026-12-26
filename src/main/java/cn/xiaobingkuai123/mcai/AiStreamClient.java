@@ -30,10 +30,6 @@ public final class AiStreamClient {
         private final String content;
         private final EventType type;
         private final String segmentId;
-        public Delta(String reasoning, String content) {
-            this(reasoning, content, reasoning != null && !reasoning.isEmpty()
-                    ? EventType.RAW_REASONING : EventType.FINAL_ANSWER);
-        }
         public Delta(String reasoning, String content, EventType type) {
             this(reasoning, content, type, null);
         }
@@ -49,19 +45,6 @@ public final class AiStreamClient {
         public String content() { return content; }
     }
 
-    public static ApiAdapter.AdapterResponse send(
-            HttpClient client,
-            ApiAdapter adapter,
-            HttpRequest original,
-            Consumer<Delta> listener
-    ) throws Exception {
-        return send(client, adapter, original, listener, usage -> {});
-    }
-
-    static ApiAdapter.AdapterResponse send(HttpClient client, ApiAdapter adapter, HttpRequest original,
-            Consumer<Delta> listener, Consumer<ApiAdapter.TokenUsage> partialUsage) throws Exception {
-        return send(client, adapter, original, listener, partialUsage, null);
-    }
 
     static ApiAdapter.AdapterResponse send(HttpClient client, ApiAdapter adapter, HttpRequest original,
             Consumer<Delta> listener, Consumer<ApiAdapter.TokenUsage> partialUsage, RequestLifecycle lifecycle) throws Exception {
@@ -85,7 +68,7 @@ public final class AiStreamClient {
         });
 
         try (InputStream body = response.body()) {
-            if (lifecycle != null) lifecycle.attach(body);
+            lifecycle.attach(body);
             long remaining = Math.max(0, deadline - System.nanoTime());
             ScheduledFuture<?> timeoutTask = watchdog.schedule(() -> {
                 timedOut.set(true);
@@ -133,7 +116,7 @@ public final class AiStreamClient {
                 throw e;
             } finally {
                 timeoutTask.cancel(false);
-                if (lifecycle != null) lifecycle.release(body);
+                lifecycle.release(body);
             }
         } finally {
             watchdog.shutdown();
@@ -175,7 +158,6 @@ public final class AiStreamClient {
             this.error = ProviderError.parse(body, request);
         }
         public ProviderError error() { return error; }
-        public String responseBody() { return error.responseBody(); }
         public String retryAfter() { return retryAfter; }
         public int statusCode() { return statusCode; }
     }

@@ -35,10 +35,6 @@ public final class ConversationHistory {
     public synchronized boolean canAddRound() {
         return mode != Mode.ACCUMULATE || (!capped && rounds.size() < maxRounds);
     }
-    public synchronized int maxRounds() { return maxRounds; }
-    public synchronized Mode mode() { return mode; }
-    public synchronized void markCapped() { capped = true; }
-    public synchronized void reset() { rounds.clear(); capped = false; }
     public synchronized void reconfigure(Mode newMode, int newMaxRounds) {
         List<Message> snapshot = persistedMessages();
         this.mode = Objects.requireNonNull(newMode);

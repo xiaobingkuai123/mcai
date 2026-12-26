@@ -14,7 +14,6 @@ public class AnthropicAdapter implements ApiAdapter {
     public String protocolId() { return "messages"; }
 
     private final String apiVersion;
-    public AnthropicAdapter(int timeoutSeconds) { this(timeoutSeconds, "2023-06-01"); }
     public AnthropicAdapter(int timeoutSeconds, String apiVersion) {
         this.apiVersion = apiVersion == null || apiVersion.isBlank() ? "2023-06-01" : apiVersion;
     }

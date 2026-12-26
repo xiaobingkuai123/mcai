@@ -62,7 +62,7 @@ class ConfigurationLifecycleTest {
         void reply() { while (!replies.isEmpty()) replies.remove().run(); }
     }
     private PublicAiManager manager(Plugin plugin) throws Exception {
-        plugin.sessions = new ConversationRepository(directory.resolve("db").toFile());
+        plugin.sessions = new ConversationRepository(new java.io.File(directory.resolve("db").toFile(), "sessions.db"), 5000, 100, ignoredOwner -> java.util.concurrent.CompletableFuture.completedFuture(1));
         var manager = new PublicAiManager(plugin); plugin.publicAiManager = manager;
         return manager;
     }
@@ -143,14 +143,14 @@ class ConfigurationLifecycleTest {
             }
         });
         server.start();
-        try (var sessions = new ConversationRepository(directory.resolve("title-db").toFile());
-             var titles = new ConversationTitleService(sessions, () -> fail("must use accepted client"), Logger.getAnonymousLogger())) {
+        try (var sessions = new ConversationRepository(new java.io.File(directory.resolve("title-db").toFile(), "sessions.db"), 5000, 100, ignoredOwner -> java.util.concurrent.CompletableFuture.completedFuture(1));
+             var titles = new ConversationTitleService(sessions, Logger.getAnonymousLogger())) {
             var old = plugin.runtime; var request = plugin.acquireConfiguration();
             var owner = ConversationOwner.console(); var ref = sessions.getActiveConversation(owner).join();
             var claim = titles.claim(owner, ref.id(), "Question", 28).join();
-            var settings = new ConversationTitleService.Settings(ConversationTitleService.Mode.SAME_MODEL, 28, 128, null);
+            var settings = new ConversationTitleService.Settings(ConversationTitleService.Mode.SAME_MODEL, 28, 128, null, null, java.util.Map.of());
             var target = new ConversationTitleService.Target("fixture", new cn.xiaobingkuai123.mcai.adapter.OpenAIAdapter(5),
-                    "http://127.0.0.1:" + server.getAddress().getPort(), "fixture-key", "fixture-model");
+                    "http://127.0.0.1:" + server.getAddress().getPort(), "fixture-key", "fixture-model", null);
             titles.generate(claim, settings, target, "Question", "Answer", false, null, old);
             assertTrue(entered.await(5, TimeUnit.SECONDS));
             plugin.refreshConfigurationCache(); request.close(); assertFalse(old.resourcesClosed());

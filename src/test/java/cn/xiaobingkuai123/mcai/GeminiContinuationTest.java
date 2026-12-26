@@ -24,7 +24,7 @@ class GeminiContinuationTest {
             assertTrue(timeout.toNanos() > 0);
             if (token != null) assertEquals("opaque-id", token);
             String text = token == null ? "first" : "second";
-            listener.accept(new AiStreamClient.Delta("", text));
+            listener.accept(new AiStreamClient.Delta("", text, AiStreamClient.EventType.FINAL_ANSWER));
             return adapter.parseResponse(payload(text, token == null ? "CONTINUATION" : "STOP",
                     token == null ? "opaque-id" : null, token == null ? 2 : 4));
         }, delta -> received.add(delta.content()));

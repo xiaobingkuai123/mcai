@@ -37,7 +37,7 @@ class SessionCommandTest {
         var plugin = (McAI)((sun.misc.Unsafe)unsafeField.get(null)).allocateInstance(McAI.class);
         ConfigurationFixtures.initialize(plugin);
         set(McAI.class, plugin, "candidateConfiguration", new ThreadLocal<>());
-        for (String field : List.of("sessionViews", "playerHistoryLocks", "playerHistoryGenerations", "activePlayerRequests", "activeStreamOutputs", "activeSessionIds", "conversationMemories"))
+        for (String field : List.of("sessionViews", "playerHistoryLocks", "playerHistoryGenerations", "activePlayerRequests", "activeStreamOutputs", "activeSessionIds"))
             set(McAI.class, plugin, field, new ConcurrentHashMap<>());
         set(JavaPlugin.class, plugin, "isEnabled", true);
         set(JavaPlugin.class, plugin, "logger", Logger.getAnonymousLogger());

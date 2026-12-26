@@ -84,7 +84,7 @@ class AdapterRequestTest {
     @Test void anthropicThinkingReplayPreservesSignature() throws Exception {
         var messages = List.of(new ApiAdapter.Message("user", "u"), new ApiAdapter.Message("assistant", "thought", "thinking", "sig"), new ApiAdapter.Message("assistant", "answer"));
         var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 4096, 30, 0, false, true, 2048, "high", null, true, "summary", false, null);
-        JsonObject request = body(new AnthropicAdapter(30).buildRequest("https://api.anthropic.com", "key", "claude-sonnet-4", messages, options));
+        JsonObject request = body(new AnthropicAdapter(30, "2023-06-01").buildRequest("https://api.anthropic.com", "key", "claude-sonnet-4", messages, options));
         JsonArray content = request.getAsJsonArray("messages").get(1).getAsJsonObject().getAsJsonArray("content");
         assertEquals(2, content.size());
         assertEquals("thinking", content.get(0).getAsJsonObject().get("type").getAsString());
@@ -110,7 +110,7 @@ class AdapterRequestTest {
 
     @Test void anthropicThinkingRequestsSummarizedDisplay() throws Exception {
         var options = cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 4096, 30, 0, false, true, 2048, "high", null, true, "summary", false, null);
-        JsonObject request = body(new AnthropicAdapter(30).buildRequest("https://api.anthropic.com", "key", "claude-sonnet-4", List.of(), options));
+        JsonObject request = body(new AnthropicAdapter(30, "2023-06-01").buildRequest("https://api.anthropic.com", "key", "claude-sonnet-4", List.of(), options));
         assertFalse(request.getAsJsonObject("thinking").has("display"));
     }
 
@@ -123,7 +123,7 @@ class AdapterRequestTest {
         assertEquals("auto", on.getAsJsonObject("reasoning").get("summary").getAsString());
         var off = body(adapter.buildRequest("https://example.test", "key", "public-model", messages, cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("responses", 8192, 30, 0, true, false, 0, null, null, false, "summary", false, null)));
         assertFalse(off.has("reasoning"));
-        var anthropic = body(new AnthropicAdapter(30).buildRequest("https://example.test", "key", "claude-sonnet-4", messages, cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 8192, 30, 0, true, true, 2048, "high", null, true, "summary", false, null)));
+        var anthropic = body(new AnthropicAdapter(30, "2023-06-01").buildRequest("https://example.test", "key", "claude-sonnet-4", messages, cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 8192, 30, 0, true, true, 2048, "high", null, true, "summary", false, null)));
         assertEquals(2048,anthropic.getAsJsonObject("thinking").get("budget_tokens").getAsInt());
         assertFalse(anthropic.getAsJsonObject("thinking").has("display"));
     }
@@ -138,7 +138,7 @@ class AdapterRequestTest {
         assertFalse(body(deepSeek.buildRequest("https://example.test", "key", "m", messages, off)).has("title"));
         assertTrue(body(deepSeek.buildRequest("https://example.test", "key", "m", messages, on))
                 .getAsJsonObject("title").get("enabled").getAsBoolean());
-        for (var adapter : java.util.List.of(new OpenAIAdapter(5), new OpenAIResponsesAdapter(5), new GeminiAdapter(5), new AnthropicAdapter(5))) {
+        for (var adapter : java.util.List.of(new OpenAIAdapter(5), new OpenAIResponsesAdapter(5), new GeminiAdapter(5), new AnthropicAdapter(5, "2023-06-01"))) {
             String model = adapter instanceof GeminiAdapter ? "gemini-2.5-flash" : "claude-sonnet-4";
             assertFalse(body(adapter.buildRequest("https://example.test", "key", model, messages, on)).has("title"));
         }
@@ -213,7 +213,7 @@ class AdapterRequestTest {
         for(String type:List.of("adaptive","enabled","disabled","between_tools")) {
             String nativeJson="{\"thinking\":{\"type\":\""+type+"\"},\"output_config\":{\"effort\":\"custom\"}}";
             var o=cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("chat", 8192, 30, 0, false, true, 2048, "high", null, false, "none", false, nativeJson);
-            var json=body(new AnthropicAdapter(30).buildRequest("https://example.test", "key", "unregistered", List.of(), o));
+            var json=body(new AnthropicAdapter(30, "2023-06-01").buildRequest("https://example.test", "key", "unregistered", List.of(), o));
             assertEquals(type,json.getAsJsonObject("thinking").get("type").getAsString());
             assertEquals("custom",json.getAsJsonObject("output_config").get("effort").getAsString());
         }
@@ -284,7 +284,7 @@ class AdapterRequestTest {
     }
 
     @Test void anthropicNativeParametersPreserveDisabledAdaptiveAndBudget() throws Exception {
-        var adapter=new AnthropicAdapter(30);
+        var adapter=new AnthropicAdapter(30, "2023-06-01");
         for(String model:List.of("claude-mythos-5-2","claude-opus-5","unknown")) {
             var json=body(adapter.buildRequest("https://example.test", "key", model, List.of(), cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 8192, 5, 0, false, false, 4096, "medium", null, false, "none", false, null)));
             assertEquals("disabled",json.getAsJsonObject("thinking").get("type").getAsString());

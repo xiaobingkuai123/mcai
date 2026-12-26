@@ -33,9 +33,6 @@ public class SoundManager {
     public void playAnswer(Player player) { play(player, "answer"); }
     public void playBuySuccess(Player player) { play(player, "buy-success"); }
     public void playBuyFail(Player player) { play(player, "buy-fail"); }
-    public void playPointsExhausted(Player player) { play(player, "points-exhausted"); }
-    public void playHistoryCleared(Player player) { play(player, "history-cleared"); }
-
     void play(Player player, String configKey) {
         if (!enabled || player == null || !player.isOnline()) return;
         ConfigurationSection soundSection = configuration.getConfigurationSection("sounds." + configKey);

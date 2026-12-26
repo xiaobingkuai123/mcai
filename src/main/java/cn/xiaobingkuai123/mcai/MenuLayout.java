@@ -4,7 +4,7 @@ import java.util.*;
 
 /** Pure chest layout. Content and navigation are disjoint by construction. */
 final class MenuLayout {
-    record Page(int rows,int page,int pages,List<Integer> contentSlots,int previous,int next,int back) {}
+    record Page(int rows,List<Integer> contentSlots) {}
     static List<Integer> navigation(int rows,int count) {
         if(count<0||count>9)throw new IllegalArgumentException("gui/java.yml: navigation requires at most nine actions");
         var slots=new ArrayList<Integer>();
@@ -29,6 +29,6 @@ final class MenuLayout {
             if(width%2==0 && offset>=width/2)column++;
             slots.add((row+1)*9+column);
         }
-        return new Page(rows,page,pages,List.copyOf(slots),page>0?(rows-1)*9+2:-1,page+1<pages?(rows-1)*9+6:-1,(rows-1)*9+4);
+        return new Page(rows,List.copyOf(slots));
     }
 }

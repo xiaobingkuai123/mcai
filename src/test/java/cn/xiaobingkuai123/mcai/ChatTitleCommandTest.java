@@ -59,8 +59,8 @@ class ChatTitleCommandTest {
         var bukkit = Bukkit.class.getDeclaredField("server");
         bukkit.setAccessible(true);
         Object original = bukkit.get(null);
-        try (var http = HttpClient.newHttpClient(); var sessions = new ConversationRepository(data.toFile());
-             var titles = new ConversationTitleService(sessions, () -> fail("Unexpected separate title request"), Logger.getAnonymousLogger())) {
+        try (var http = HttpClient.newHttpClient(); var sessions = new ConversationRepository(new java.io.File(data.toFile(), "sessions.db"), 5000, 100, ignoredOwner -> java.util.concurrent.CompletableFuture.completedFuture(1));
+             var titles = new ConversationTitleService(sessions, Logger.getAnonymousLogger())) {
             bukkit.set(null, proxy(Server.class, Map.of("getOnlinePlayers", List.of())));
             var config = YamlConfiguration.loadConfiguration(new InputStreamReader(getClass().getResourceAsStream("/config.yml"), StandardCharsets.UTF_8));
             String url = "http://127.0.0.1:" + server.getAddress().getPort();
@@ -99,12 +99,8 @@ class ChatTitleCommandTest {
                 public void runGlobalTask(Runnable task) { task.run(); }
             };
             plugin.economyManager = new EconomyManager(plugin) {
-                @Override public boolean performPreChecks(Player player, String question, String mode) { return true; }
                 @Override boolean performPreChecks(Player player,String question,String mode,RuntimeConfiguration generation,RuntimeConfiguration.Plan plan){return true;}
-                @Override boolean checkRateLimit(Player player) { return true; }
-                @Override public GroupConfig getGroupConfig(Player player) { return new GroupConfig("test", "", 10, 0, 10, 10); }
-                @Override public Charge consumePoints(Player player, String mode) { return consumePoints(player, 0); }
-                @Override public Charge consumePoints(Player player, int cost) { return new Charge(new DailyUsageRecord(), null, 0); }
+                @Override public GroupConfig getGroupConfig(Player player) { return new GroupConfig(10, 0, 10); }
                 @Override Charge consumePoints(Player player,int cost,GroupConfig config,boolean enabled){return new Charge(null,"",0);}
             };
             plugin.chatManager = new ChatManager(plugin, plugin.economyManager);
@@ -214,10 +210,9 @@ class ChatTitleCommandTest {
         };
         plugin.chatManager=new ChatManager(plugin,plugin.economyManager);
         var owner=ConversationOwner.player(id);long session=plugin.sessions.getActiveConversation(owner).join().id();
-        plugin.sessions.appendRound(owner,session,List.of(new ConversationHistory.Message("user","old",1),new ConversationHistory.Message("assistant","answer",2)),"deepseek","model").join();
+        plugin.sessions.appendRound(owner,session,List.of(new ConversationHistory.Message("user","old",1),new ConversationHistory.Message("assistant","answer",2)),"deepseek","model", () -> true, null).join();
         for(int attempt=0;attempt<2;attempt++) {
-            // Simulate either a pruned switch cache or an empty cache after reconnect.
-            if(attempt==0)plugin.conversationMemories.put(id,new ConversationHistory(ConversationHistory.Mode.SLIDING,1));else plugin.conversationMemories.remove(id);
+            if (attempt == 1) plugin.invalidatePlayerRequests(id);
             online.set(true);plugin.chatManager.askPlayer(player,"must not invoke HTTP","deepseek/off");
             assertEquals(1,workers.size());online.set(false);workers.remove().run();
             assertTrue(requests.isEmpty());assertFalse(plugin.activePlayerRequests.containsKey(id));assertEquals(2,plugin.sessions.loadMessages(owner,session).join().size());
@@ -305,7 +300,7 @@ class ChatTitleCommandTest {
         field.setAccessible(true);
         var plugin = (McAI) ((sun.misc.Unsafe) field.get(null)).allocateInstance(McAI.class);
         for (String name : List.of("playerHistoryLocks", "playerHistoryGenerations", "activePlayerRequests",
-                "activeStreamOutputs", "conversationMemories", "activeSessionIds", "selectedChatMode")) {
+                "activeStreamOutputs", "activeSessionIds", "selectedChatMode")) {
             set(McAI.class, plugin, name, new ConcurrentHashMap<>());
         }
         set(McAI.class, plugin, "candidateConfiguration", new ThreadLocal<>());

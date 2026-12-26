@@ -27,10 +27,6 @@ public final class GeminiCachedContentManager implements AutoCloseable {
         cleaner = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "McAI-gemini-cleanup"); t.setDaemon(true); return t; });
         cleaner.scheduleAtFixedRate(this::cleanup, 60, 60, TimeUnit.SECONDS);
     }
-    public void setClient(HttpClient client) { this.client = client; clear(); }
-    public String getOrCreate(String baseUrl, String apiKey, String model, List<ApiAdapter.Message> prefix) {
-        return getOrCreate(baseUrl,apiKey,model,prefix,null);
-    }
     String getOrCreate(String baseUrl,String apiKey,String model,List<ApiAdapter.Message> prefix,RuntimeConfiguration.Connection connection) {
         if (closed || prefix.isEmpty() || Thread.currentThread().isInterrupted()) return null;
         String normalized = baseUrl.replaceAll("/+$", "");

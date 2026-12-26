@@ -16,7 +16,7 @@ class ApiRequestRetryTest {
     private HttpClient client;
     private HttpRequest request;
     private final AtomicInteger calls = new AtomicInteger();
-    private final ApiRequestRetry retry = new ApiRequestRetry(() -> true, millis -> {});
+    private final ApiRequestRetry retry = new ApiRequestRetry(() -> true, millis -> {}, new RequestLifecycle());
     private static final String DELTA = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n";
     private static final String DONE = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
 
@@ -60,37 +60,37 @@ class ApiRequestRetryTest {
     @Test void streamingRetriesBeforeOutputAndIgnoresHeartbeats() throws Exception {
         serve(1, 429, ": keepalive\n\ndata: ping\n\ndata: heartbeat\n\n" + DELTA + DONE, true);
         AtomicInteger deltas = new AtomicInteger();
-        var response = retry.stream(client, new OpenAIAdapter(30), request, delta -> deltas.incrementAndGet(), 2);
+        var response = retry.stream(client, new OpenAIAdapter(30), request, delta -> deltas.incrementAndGet(), 2, usage -> {});
         assertEquals("hello", response.content());
         assertEquals(1, deltas.get());
         assertEquals(2, calls.get());
     }
     @Test void streamingRetriesServerErrorsBeforeOutput() throws Exception {
         serve(1, 503, DONE, true);
-        retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 1);
+        retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 1, usage -> {});
         assertEquals(2, calls.get());
     }
     @Test void streamingClientErrorDoesNotRetry() {
         serve(100, 401, DONE, true);
         assertThrows(AiStreamClient.ApiHttpException.class,
-                () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 2));
+                () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 2, usage -> {}));
         assertEquals(1, calls.get());
     }
     @Test void streamDisconnectAfterOutputNeverReplays() {
         serve(0, 200, DELTA, true);
-        assertThrows(IOException.class, () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 3));
+        assertThrows(IOException.class, () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 3, usage -> {}));
         assertEquals(1, calls.get());
     }
     @Test void malformedJsonRemainsFailure() {
         serve(0, 200, "data: {broken\n\n" + DONE, true);
         assertThrows(AiStreamClient.ProtocolException.class,
-                () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 2));
+                () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 2, usage -> {}));
         assertEquals(1, calls.get());
     }
     @Test void errorEventCannotBeIgnoredAsHeartbeat() {
         serve(0, 200, "event: error\ndata: overloaded\n\n" + DONE, true);
         assertThrows(AiStreamClient.ProtocolException.class,
-                () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 2));
+                () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 2, usage -> {}));
         assertEquals(1, calls.get());
     }
     @Test void transportFailureRetriesButCancellationStopsBackoff() throws Exception {
@@ -100,13 +100,13 @@ class ApiRequestRetryTest {
             return "ok";
         }, 1, () -> false));
         AtomicBoolean active = new AtomicBoolean(true);
-        var cancelling = new ApiRequestRetry(active::get, millis -> active.set(false));
+        var cancelling = new ApiRequestRetry(active::get, millis -> active.set(false), new RequestLifecycle());
         assertThrows(CancellationException.class, () -> cancelling.execute(() -> {
             throw new IOException("disconnected");
         }, 3, () -> false));
     }
     @Test void interruptionIsPreserved() {
-        var interrupted = new ApiRequestRetry(() -> true, millis -> { throw new InterruptedException(); });
+        var interrupted = new ApiRequestRetry(() -> true, millis -> { throw new InterruptedException(); }, new RequestLifecycle());
         try {
             assertThrows(InterruptedException.class, () -> interrupted.execute(() -> {
                 throw new IOException("disconnected");
@@ -141,23 +141,23 @@ class ApiRequestRetryTest {
                 + "\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}", false);
         var normal = assertThrows(AiStreamClient.ApiHttpException.class, () -> retry.send(client, request, 3));
         var streamed = assertThrows(AiStreamClient.ApiHttpException.class,
-                () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 3));
+                () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 3, usage -> {}));
         assertEquals(normal.error(), streamed.error());
         assertEquals("quota", normal.error().code());
         assertEquals("provider_error", normal.error().type());
         assertNotNull(normal.error().usage());
-        assertTrue(normal.responseBody().contains("limit reached"));
-        assertFalse(normal.responseBody().contains("exact-secret"));
-        assertFalse(normal.responseBody().contains("other-secret"));
+        assertTrue(normal.error().responseBody().contains("limit reached"));
+        assertFalse(normal.error().responseBody().contains("exact-secret"));
+        assertFalse(normal.error().responseBody().contains("other-secret"));
         assertEquals(2, calls.get());
     }
 
     @Test void oversizedErrorsAreDiscardedByBothTransports() {
         serve(100, 400, "{\"error\":{\"message\":\"" + "a".repeat(20_000) + "\"}}", false);
         assertEquals("", assertThrows(AiStreamClient.ApiHttpException.class,
-                () -> retry.send(client, request, 3)).responseBody());
+                () -> retry.send(client, request, 3)).error().responseBody());
         assertEquals("", assertThrows(AiStreamClient.ApiHttpException.class,
-                () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 3)).responseBody());
+                () -> retry.stream(client, new OpenAIAdapter(30), request, delta -> {}, 3, usage -> {})).error().responseBody());
         assertEquals(2, calls.get());
     }
 
@@ -168,7 +168,7 @@ class ApiRequestRetryTest {
         var adapter = new cn.xiaobingkuai123.mcai.adapter.DeepSeekAdapter(30);
         var normal = assertThrows(AiStreamClient.ProviderProtocolException.class, () -> adapter.parseResponse(body));
         var streamed = assertThrows(AiStreamClient.ProviderProtocolException.class,
-                () -> retry.stream(client, adapter, request, delta -> {}, 3));
+                () -> retry.stream(client, adapter, request, delta -> {}, 3, usage -> {}));
         assertEquals(normal.error(), streamed.error());
         assertEquals("unavailable", normal.error().code());
         assertNotNull(normal.error().usage());

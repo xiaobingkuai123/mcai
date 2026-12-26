@@ -43,7 +43,7 @@ class ProviderMetadataFilterTest {
                 new Case("openai", new OpenAIResponsesAdapter(5), "gpt-5", """
                     {"id":"archive-only","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"wire text"}]}]}
                     """, "wire text"),
-                new Case("anthropic", new AnthropicAdapter(5), "claude-sonnet-4", """
+                new Case("anthropic", new AnthropicAdapter(5, "2023-06-01"), "claude-sonnet-4", """
                     {"id":"archive-only","stop_reason":"end_turn","content":[{"type":"text","text":"wire text"}]}
                     """, "wire text"),
                 new Case("gemini", new GeminiAdapter(5), "gemini-2.5-flash", """

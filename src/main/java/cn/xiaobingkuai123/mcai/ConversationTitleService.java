@@ -13,7 +13,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Supplier;
 import java.util.logging.Logger;
 
 final class ConversationTitleService implements AutoCloseable {
@@ -22,11 +21,6 @@ final class ConversationTitleService implements AutoCloseable {
     enum Mode { CONNECTION, SAME_MODEL, NONE }
 
     record Settings(Mode mode, int maxLength, int maxTokens, Target deepSeek, String parameters, java.util.Map<String,String> protocolParameters) {
-        Settings(Mode mode,int maxLength,int maxTokens,Target target,String parameters){this(mode,maxLength,maxTokens,target,parameters,java.util.Map.of());}
-        Settings(Mode mode,int maxLength,int maxTokens,Target target){this(mode,maxLength,maxTokens,target,null);}
-        static Settings read(ConfigurationSection config) {
-            return read(config, null);
-        }
         static Settings read(ConfigurationSection config, java.util.Map<String, RuntimeConfiguration.Connection> connections) {
             Mode mode = switch (config.getString(TITLE_PATH + "mode", "same-model").strip().toLowerCase(Locale.ROOT)) {
                 case "connection" -> Mode.CONNECTION;
@@ -37,8 +31,7 @@ final class ConversationTitleService implements AutoCloseable {
             Target deepSeek = null;
             if (mode == Mode.CONNECTION) {
                 String id=RuntimeConfiguration.text(config,TITLE_PATH+"adapter");
-                var connection = connections == null ? RuntimeConfiguration.readConnection(id,
-                        RuntimeConfiguration.section(config, "ai.adapters." + id)) : connections.get(id);
+                var connection = connections.get(id);
                 if (connection == null) throw RuntimeConfiguration.error("config.yml:" + TITLE_PATH + "adapter", "unknown connection");
                 var adapter = McAI.createAdapter(connection, 15);
                 deepSeek=new Target(id,adapter,connection.base(),connection.key(),RuntimeConfiguration.text(config,TITLE_PATH+"model"),connection);
@@ -58,7 +51,6 @@ final class ConversationTitleService implements AutoCloseable {
                     config.getInt(TITLE_PATH + "max-output-tokens", 4096), deepSeek, config.getConfigurationSection(TITLE_PATH+"parameters")==null?"{}":RuntimeConfiguration.json(config.getConfigurationSection(TITLE_PATH+"parameters")).toString(),java.util.Map.copyOf(overrides));
         }
 
-        String parametersFor(String protocol) {return parametersFor(protocol,"generic");}
         String parametersFor(String protocol,String provider) {
             if(protocol.equals("chat-completions"))protocol="chat";
             var json=parameters==null?new com.google.gson.JsonObject():com.google.gson.JsonParser.parseString(parameters).getAsJsonObject();
@@ -107,22 +99,19 @@ final class ConversationTitleService implements AutoCloseable {
     }
 
     record Target(String provider, ApiAdapter adapter, String baseUrl, String apiKey, String model,RuntimeConfiguration.Connection connection) {
-        Target(String provider,ApiAdapter adapter,String baseUrl,String apiKey,String model){this(provider,adapter,baseUrl,apiKey,model,null);}
         @Override public String toString(){return "TitleTarget["+provider+", "+model+"]";}
     }
 
     record Claim(ConversationOwner owner, long id, String fallback) {}
     private final ConversationRepository sessions;
-    private final Supplier<HttpClient> http;
     private final Logger logger;
     private final ExecutorService worker = Executors.newVirtualThreadPerTaskExecutor();
     private final ConcurrentHashMap<Long, Claim> pending = new ConcurrentHashMap<>();
     private boolean closed;
     private final java.util.Set<AutoCloseable> resources = ConcurrentHashMap.newKeySet();
 
-    ConversationTitleService(ConversationRepository sessions, Supplier<HttpClient> http, Logger logger) {
+    ConversationTitleService(ConversationRepository sessions, Logger logger) {
         this.sessions = sessions;
-        this.http = http;
         this.logger = logger;
     }
 
@@ -144,10 +133,6 @@ final class ConversationTitleService implements AutoCloseable {
         });
     }
 
-    synchronized void generate(Claim claim, Settings settings, Target current, String question, String answer,
-            boolean nativeTitleRequested, String nativeTitle) {
-        generate(claim,settings,current,question,answer,nativeTitleRequested,nativeTitle,nativeTitleRequested?null:http.get());
-    }
     synchronized void generate(Claim claim, Settings settings, Target current, String question, String answer,
             boolean nativeTitleRequested, String nativeTitle, RuntimeConfiguration generation) {
         var lease = generation.retain();

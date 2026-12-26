@@ -86,13 +86,6 @@ public final class ConversationRepository implements AutoCloseable {
     private final int sessionLimit;
     private final java.util.function.Function<UUID, CompletableFuture<Integer>> playerSessionLimit;
 
-    public ConversationRepository(File dataFolder) {
-        this(new File(dataFolder, "sessions.db"), 5000, 100);
-    }
-
-    public ConversationRepository(File databaseFile, int busyTimeout, int sessionLimit) {
-        this(databaseFile, busyTimeout, sessionLimit, id -> CompletableFuture.completedFuture(1));
-    }
 
     ConversationRepository(File databaseFile, int busyTimeout, int sessionLimit,
                            java.util.function.Function<UUID, CompletableFuture<Integer>> playerSessionLimit) {
@@ -402,16 +395,7 @@ public final class ConversationRepository implements AutoCloseable {
         throw new IllegalArgumentException("Invalid provider metadata JSON");
     }
 
-    public CompletableFuture<Void> appendRound(ConversationOwner owner, long id,
-            List<ConversationHistory.Message> messages, String provider, String model) {
-        return appendRound(owner, id, messages, provider, model, () -> true);
-    }
 
-    CompletableFuture<Void> appendRound(ConversationOwner owner, long id,
-            List<ConversationHistory.Message> messages, String provider, String model,
-            java.util.function.BooleanSupplier stillCurrent) {
-        return appendRound(owner,id,messages,provider,model,stillCurrent,null);
-    }
 
     record Audit(String group,String option,String connection,String protocol,String model,long version,int listedPoints,int chargedPoints,String parameters) {}
 
@@ -458,9 +442,6 @@ public final class ConversationRepository implements AutoCloseable {
         execute(db, "UPDATE conversations SET title_status='FALLBACK' WHERE title_status='GENERATING'");
     }
 
-    public CompletableFuture<Boolean> claimTitleGeneration(ConversationOwner owner, long id) {
-        return claimTitleGeneration(owner, id, null);
-    }
 
     CompletableFuture<Boolean> claimTitleGeneration(ConversationOwner owner, long id, String fallback) {
         return write(db -> {

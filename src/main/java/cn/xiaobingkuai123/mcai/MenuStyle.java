@@ -33,14 +33,9 @@ final class MenuStyle {
     private static void merge(ConfigurationSection source,String path,ConfigurationSection target) {
         var section=source.getConfigurationSection(path);if(section!=null)RuntimeConfiguration.copy(section,target);
     }
-    static String substitute(String text,Map<String,String> values) {
-        String result=text;
-        for(var value:values.entrySet())result=result.replace("{"+value.getKey()+"}",value.getValue());
-        return result;
-    }
-    static List<String> lines(List<String> template,Map<String,String> values) {
+    static List<String> lines(List<String> template,java.util.function.Function<String,String> values) {
         var result=new ArrayList<String>();
-        for(String line:template)result.addAll(Arrays.asList(substitute(line,values).split("\\R",-1)));
+        for(String line:template)result.addAll(Arrays.asList(MenuPresentationCache.substitute(line,values).split("\\R",-1)));
         return List.copyOf(result);
     }
 }

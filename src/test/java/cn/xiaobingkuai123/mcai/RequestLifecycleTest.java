@@ -35,7 +35,7 @@ class RequestLifecycleTest {
     @Test void successfulAndBillableFailuresRetainCharge() {
         var success = new RequestLifecycle();
         success.submit();
-        success.complete(new ApiAdapter.AdapterResponse("answer", null));
+        success.complete(new ApiAdapter.AdapterResponse("answer", null, null, null, java.util.List.of()));
         assertFalse(success.claimRefund(null));
         var failure = new RequestLifecycle();
         failure.submit();

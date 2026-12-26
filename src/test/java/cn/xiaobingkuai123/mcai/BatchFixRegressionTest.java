@@ -74,7 +74,7 @@ class BatchFixRegressionTest {
         var loaded=ConversationHistory.fromMessages(ConversationHistory.Mode.SLIDING,5,history.persistedMessages());
         assertEquals(1,loaded.roundCount()); assertEquals(round,loaded.promptMessages());
         assertEquals("sig2",loaded.promptMessages().get(3).signature());
-        var request=new AnthropicAdapter(5).buildRequest("http://localhost", "key", "claude-sonnet-4", loaded.promptMessages(), cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 1000, 5, 0, false, false, 4096, "medium", null, false, "none", false, null));
+        var request=new AnthropicAdapter(5, "2023-06-01").buildRequest("http://localhost", "key", "claude-sonnet-4", loaded.promptMessages(), cn.xiaobingkuai123.mcai.adapter.RequestOptionsFixture.options("anthropic", 1000, 5, 0, false, false, 4096, "medium", null, false, "none", false, null));
         assertTrue(body(request).contains("sig1")); assertTrue(body(request).contains("sig2")); assertTrue(body(request).contains("opaque"));
     }
     static String body(HttpRequest request) throws Exception {
@@ -95,7 +95,7 @@ class BatchFixRegressionTest {
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         server.createContext("/",e->{byte[] b=stream.getBytes(StandardCharsets.UTF_8);e.getResponseHeaders().set("Content-Type","text/event-stream");e.sendResponseHeaders(200,b.length);try(var out=e.getResponseBody()){out.write(b);}});server.start();
         try(var client=HttpClient.newHttpClient()) {
-            return AiStreamClient.send(client,new AnthropicAdapter(5),HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+server.getAddress().getPort())).timeout(java.time.Duration.ofSeconds(5)).POST(HttpRequest.BodyPublishers.ofString("{}")).build(),listener);
+            return AiStreamClient.send(client,new AnthropicAdapter(5, "2023-06-01"),HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+server.getAddress().getPort())).timeout(java.time.Duration.ofSeconds(5)).POST(HttpRequest.BodyPublishers.ofString("{}")).build(),listener, usage -> {}, new RequestLifecycle());
         } finally {server.stop(0);}
     }
     @Test void anthropicDoesNotCompleteAtBlockStopOrAcceptUnclosedBlocks() {
@@ -104,7 +104,7 @@ class BatchFixRegressionTest {
         assertThrows(AiStreamClient.ProtocolException.class,()->sendStream(event("{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"x\"}}")));
     }
     @Test void nonStreamingAnthropicRetainsEverySignature() throws Exception {
-        var response=new AnthropicAdapter(5).parseResponse("{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"a\",\"signature\":\"s1\"},{\"type\":\"thinking\",\"thinking\":\"b\",\"signature\":\"s2\"},{\"type\":\"text\",\"text\":\"ok\"}]}");
+        var response=new AnthropicAdapter(5, "2023-06-01").parseResponse("{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"a\",\"signature\":\"s1\"},{\"type\":\"thinking\",\"thinking\":\"b\",\"signature\":\"s2\"},{\"type\":\"text\",\"text\":\"ok\"}]}");
         assertEquals("s1",response.contentBlocks().get(0).signature()); assertEquals("s2",response.contentBlocks().get(1).signature());
     }
     @Test void responsesStreamSeparatesSummaryAndAnswerAndUsesDoneFallbackOnce() throws Exception {
@@ -122,7 +122,7 @@ class BatchFixRegressionTest {
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         server.createContext("/",e->{byte[] b=stream.getBytes(StandardCharsets.UTF_8);e.getResponseHeaders().set("Content-Type","text/event-stream");e.sendResponseHeaders(200,b.length);try(var out=e.getResponseBody()){out.write(b);}}); server.start();
         try(var client=HttpClient.newHttpClient()) {
-            var response=AiStreamClient.send(client,new OpenAIResponsesAdapter(5),HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+server.getAddress().getPort()+"/v1/responses")).timeout(java.time.Duration.ofSeconds(5)).POST(HttpRequest.BodyPublishers.ofString("{}")).build(),deltas::add);
+            var response=AiStreamClient.send(client,new OpenAIResponsesAdapter(5),HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+server.getAddress().getPort()+"/v1/responses")).timeout(java.time.Duration.ofSeconds(5)).POST(HttpRequest.BodyPublishers.ofString("{}")).build(),deltas::add, usage -> {}, new RequestLifecycle());
             assertEquals("onetwothree", response.reasoning()); assertEquals("answer", response.content());
             assertEquals(List.of("one","two","three"), deltas.stream().map(AiStreamClient.Delta::reasoning).filter(x->!x.isEmpty()).toList());
             assertEquals(List.of("answer"), deltas.stream().map(AiStreamClient.Delta::content).filter(x->!x.isEmpty()).toList());
@@ -155,7 +155,7 @@ class BatchFixRegressionTest {
         for(var e:Map.of("end_turn",ApiAdapter.CompletionStatus.COMPLETED,"max_tokens",ApiAdapter.CompletionStatus.INCOMPLETE,"refusal",ApiAdapter.CompletionStatus.REFUSED,"model_context_window_exceeded",ApiAdapter.CompletionStatus.INCOMPLETE,"pause_turn",ApiAdapter.CompletionStatus.PAUSED,"tool_use",ApiAdapter.CompletionStatus.UNSUPPORTED).entrySet()) {
             String start=event("{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":50,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":200}}}");
             for(int n:new int[]{10,20,30}) start+=event("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":null},\"usage\":{\"output_tokens\":"+n+"}}");
-            var r=wire(new AnthropicAdapter(5),start+block(0,"text","ok","")+stop(0)+event("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\""+e.getKey()+"\"}}")+event("{\"type\":\"message_stop\"}"));
+            var r=wire(new AnthropicAdapter(5, "2023-06-01"),start+block(0,"text","ok","")+stop(0)+event("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\""+e.getKey()+"\"}}")+event("{\"type\":\"message_stop\"}"));
             assertEquals(e.getValue(),r.completionStatus()); assertEquals(350L,r.tokenUsage().inputTokens()); assertEquals(30L,r.tokenUsage().outputTokens()); assertEquals(380L,r.tokenUsage().totalTokens()); assertEquals(200L,r.cacheUsage().hitTokens()); assertEquals(150L,r.cacheUsage().missTokens()); assertTrue(r.tokenUsage().complete());
         }
     }
@@ -185,7 +185,7 @@ class BatchFixRegressionTest {
         assertThrows(AiStreamClient.ProtocolException.class,()->wire(new DeepSeekAdapter(5),ProviderThinkingFlowTest.chat("{\"content\":\"partial\"}",true)));
     }
     @Test void anthropicStreamingAndNonStreamingUsageAgree() throws Exception {
-        var a=new AnthropicAdapter(5);
+        var a=new AnthropicAdapter(5, "2023-06-01");
         var full=a.parseResponse("{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"usage\":{\"input_tokens\":50,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":200,\"output_tokens\":20}}");
         var streamed=wire(a,event("{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":50,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":200}}}")
             +block(0,"text","ok","")+stop(0)+event("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":20}}")+event("{\"type\":\"message_stop\"}"));
@@ -197,7 +197,7 @@ class BatchFixRegressionTest {
     }
 
     @Test void malformedRequiredFieldsAreProtocolErrorsAcrossAdapters() {
-        assertThrows(AiStreamClient.ProtocolException.class,()->new AnthropicAdapter(5).parseResponse("{\"stop_reason\":\"end_turn\",\"content\":[false]}"));
+        assertThrows(AiStreamClient.ProtocolException.class,()->new AnthropicAdapter(5, "2023-06-01").parseResponse("{\"stop_reason\":\"end_turn\",\"content\":[false]}"));
         assertThrows(AiStreamClient.ProtocolException.class,()->new GeminiAdapter(5).parseResponse("{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":false}]}"));
         assertThrows(AiStreamClient.ProtocolException.class,()->new OpenAIResponsesAdapter(5).parseResponse("{\"status\":\"completed\",\"output\":[false]}"));
         assertThrows(AiStreamClient.ProtocolException.class,()->wire(new OpenAIAdapter(5),event("{\"choices\":[{\"delta\":{},\"finish_reason\":123}]}")+event("[DONE]")));

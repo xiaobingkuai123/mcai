@@ -92,7 +92,7 @@ class SessionLocatorTest {
             assertThrows(CompletionException.class, () -> db.renameConversation(alice, confirmedId, "stale GUI").join());
             assertThrows(CompletionException.class, () -> db.updateTitle(alice, confirmedId, "stale title", "READY").join());
             assertThrows(CancellationException.class, () -> {
-                try { db.appendRound(alice, confirmedId, List.of(new ConversationHistory.Message("user", "stale", 1), new ConversationHistory.Message("assistant", "answer", 2)), "p", "m").join(); }
+                try { db.appendRound(alice, confirmedId, List.of(new ConversationHistory.Message("user", "stale", 1), new ConversationHistory.Message("assistant", "answer", 2)), "p", "m", () -> true, null).join(); }
                 catch (CompletionException e) { if (e.getCause() instanceof CancellationException cancelled) throw cancelled; throw e; }
             });
             assertEquals(replacement.id(), db.getActiveConversation(alice).join().id());
@@ -106,7 +106,7 @@ class SessionLocatorTest {
         try (var db = repository()) {
             for (var owner : List.of(ConversationOwner.player(UUID.randomUUID()), ConversationOwner.publicAi(), ConversationOwner.console())) {
                 var ref = db.createConversation(owner).join();
-                for (int i = 0; i < 5; i++) db.appendRound(owner, ref.id(), List.of(new ConversationHistory.Message("user", "Q" + i, 1), new ConversationHistory.Message("assistant", "A", 2)), "provider", "model").join();
+                for (int i = 0; i < 5; i++) db.appendRound(owner, ref.id(), List.of(new ConversationHistory.Message("user", "Q" + i, 1), new ConversationHistory.Message("assistant", "A", 2)), "provider", "model", () -> true, null).join();
                 var active = db.createConversation(owner).join();
                 var before = db.loadMessages(owner, ref.id()).join();
                 var review = db.reviewConversation(ref.id(), 1).join();

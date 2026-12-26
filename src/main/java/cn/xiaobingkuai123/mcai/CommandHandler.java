@@ -254,12 +254,8 @@ public class CommandHandler implements CommandExecutor, TabCompleter {
     }
 
     private void openMainMenu(Player player) {
-        if (plugin.isFloodgateEnabled() && plugin.isBedrockPlayer(player)) {
-            BedrockForms.openMainMenu(plugin, player);
-            return;
-        }
-        plugin.sounds().playMenuOpen(player);
-        new JavaMainMenu(plugin, player).open();
+        if (!plugin.isFloodgateEnabled() || !plugin.isBedrockPlayer(player)) plugin.sounds().playMenuOpen(player);
+        GroupMenus.main(plugin, player);
     }
 
     void reloadAsync(CommandSender sender) {

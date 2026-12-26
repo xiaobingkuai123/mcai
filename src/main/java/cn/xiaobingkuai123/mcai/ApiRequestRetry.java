@@ -21,12 +21,10 @@ final class ApiRequestRetry {
     private final Pause pause;
     private final RequestLifecycle lifecycle;
 
-    ApiRequestRetry(BooleanSupplier active) { this(active, Thread::sleep); }
-    ApiRequestRetry(BooleanSupplier active, Pause pause) { this(active, pause, null); }
     ApiRequestRetry(BooleanSupplier active, Pause pause, RequestLifecycle lifecycle) {
         this.active = active;
         this.pause = pause;
-        this.lifecycle = lifecycle;
+        this.lifecycle = java.util.Objects.requireNonNull(lifecycle);
     }
 
     HttpResponse<String> send(HttpClient client, HttpRequest request, int retries) throws Exception {
@@ -42,10 +40,6 @@ final class ApiRequestRetry {
         }, retries, () -> false);
     }
 
-    ApiAdapter.AdapterResponse stream(HttpClient client, ApiAdapter adapter, HttpRequest request,
-            Consumer<AiStreamClient.Delta> listener, int retries) throws Exception {
-        return stream(client, adapter, request, listener, retries, usage -> {});
-    }
 
     ApiAdapter.AdapterResponse stream(HttpClient client, ApiAdapter adapter, HttpRequest request,
             Consumer<AiStreamClient.Delta> listener, int retries, Consumer<ApiAdapter.TokenUsage> partialUsage) throws Exception {

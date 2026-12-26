@@ -17,15 +17,11 @@ final class RequestRateLimiter implements AutoCloseable {
         cleaner = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "McAI-rate-cleanup"); t.setDaemon(true); return t; });
         cleaner.scheduleAtFixedRate(this::cleanup, 60, 60, TimeUnit.SECONDS);
     }
-    boolean acquire(UUID id, int limit) { return acquireUsing(id, limit, clock); }
-    /** Compatibility overload: explicit elapsed milliseconds. Production uses nanoTime. */
-    boolean acquire(UUID id, int limit, long now) { return acquireNanos(id, limit, TimeUnit.MILLISECONDS.toNanos(now)); }
-    private boolean acquireNanos(UUID id, int limit, long now) { return acquireUsing(id, limit, () -> now); }
-    private boolean acquireUsing(UUID id, int limit, LongSupplier time) {
+    boolean acquire(UUID id, int limit) {
         if (closed) return false;
         boolean[] accepted = {false};
         windows.compute(id, (key, queue) -> {
-            long now = time.getAsLong();
+            long now = clock.getAsLong();
             if (queue == null) queue = new ArrayDeque<>();
             prune(queue, now);
             if (queue.size() < limit) { queue.addLast(now); accepted[0] = true; }

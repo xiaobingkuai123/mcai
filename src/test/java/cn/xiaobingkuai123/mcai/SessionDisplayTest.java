@@ -67,16 +67,6 @@ class SessionDisplayTest {
         assertEquals(ZoneId.of("+08:00"), SessionDisplay.zone(config, server));
     }
 
-    @Test void fourRowsUseOnlyTheOuterSlotsForDecoration() {
-        assertEquals(36, JavaMainMenu.SIZE);
-        for (int slot : new int[]{0, 8, 9, 17, 18, 26, 27, 29, 31, 33, 35}) {
-            assertTrue(JavaMainMenu.isBorderSlot(slot));
-        }
-        for (int slot : new int[]{-1, 10, 12, 14, 16, 20, 21, 22, 23, 24, 36}) {
-            assertFalse(JavaMainMenu.isBorderSlot(slot));
-        }
-    }
-
     @org.junit.jupiter.api.Test void displayPaginationPreservesUnicodeEmptyLinesAndBookOverflow() {
         String unicode = "\u4e2d\ud83d\ude00";
         org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(unicode, "", unicode, ""),

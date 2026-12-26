@@ -41,7 +41,7 @@ class EconomyRecordTest {
         assertEquals(10, limits.offline(other, config));
         assertEquals(100, limits.online(player, config, ignored -> true).maxSessions);
         assertEquals(10, limits.online(player, config, ignored -> false).maxSessions);
-        assertEquals(5, EconomyManager.groupConfig(config.plan(ignored -> false)).maxHistory);
-        assertEquals(10, EconomyManager.groupConfig(config.plan("mcai.group.vip"::equals)).maxHistory);
+        assertEquals(5, PrivateConversationPolicy.resolve(config.plan(ignored -> false)).rounds());
+        assertEquals(10, PrivateConversationPolicy.resolve(config.plan("mcai.group.vip"::equals)).rounds());
     }
 }

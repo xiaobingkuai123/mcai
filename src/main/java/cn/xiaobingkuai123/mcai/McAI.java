@@ -29,15 +29,11 @@ public class McAI extends JavaPlugin {
     final AtomicBoolean isReloading = new AtomicBoolean(false);
 
 
-    final Map<UUID, ConversationHistory> conversationMemories = new ConcurrentHashMap<>();
 
     final Map<UUID, Object> sessionViews = new ConcurrentHashMap<>();
     ConversationRepository sessions;
     ConversationTitleService titles;
     final Map<UUID, Long> activeSessionIds = new ConcurrentHashMap<>();
-    Map<String,PersonalMode> requestModes() {
-        return runtime.requests();
-    }
     private final Map<UUID, Object> playerHistoryLocks = new ConcurrentHashMap<>();
     private final Map<UUID, Long> playerHistoryGenerations = new ConcurrentHashMap<>();
     Object playerHistoryLock(UUID id) { return playerHistoryLocks.computeIfAbsent(id, ignored -> new Object()); }
@@ -109,7 +105,7 @@ public class McAI extends JavaPlugin {
             floodgateEnabled = true;
         }
         economyManager = new EconomyManager(this);
-        titles = new ConversationTitleService(sessions, this::getHttpClient, getLogger());
+        titles = new ConversationTitleService(sessions, getLogger());
         chatManager = new ChatManager(this, economyManager);
         publicAiManager = new PublicAiManager(this);
         commandHandler = new CommandHandler(this, chatManager, economyManager);
@@ -144,7 +140,6 @@ public class McAI extends JavaPlugin {
         if (titles != null) titles.close();
         if (sessions != null) sessions.close();
         activeSessionIds.clear();
-        conversationMemories.clear();
         rateLimiter.close();
         waitingInputType.clear();
         selectedChatMode.clear();
@@ -174,7 +169,6 @@ public class McAI extends JavaPlugin {
     public boolean isFloodgateEnabled() { return floodgateEnabled; }
     LanguageManager languages() { return runtime.languages; }
     SoundManager sounds() { return runtime.sounds; }
-    public java.net.http.HttpClient getHttpClient() { return runtime.http; }
 
     boolean initializeEconomy() {
         RegisteredServiceProvider<Economy> provider = Bukkit.getServicesManager().getRegistration(Economy.class);
@@ -305,7 +299,6 @@ public class McAI extends JavaPlugin {
         synchronized (playerHistoryLock(id)) {
             invalidatePlayerRequests(id);
             activeSessionIds.remove(id);
-            conversationMemories.remove(id);
             PlayerStreamOutput output = activeStreamOutputs.remove(id);
             if (output != null) {
                 Player owner = getServer().getPlayer(id);

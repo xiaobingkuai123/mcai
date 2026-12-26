@@ -46,11 +46,6 @@ public interface ApiAdapter {
         public AdapterResponse(String content, String reasoning, CacheUsage cacheUsage, String reasoningSignature, List<Message> contentBlocks) {
             this(content, reasoning, cacheUsage, reasoningSignature, contentBlocks, CompletionStatus.COMPLETED, null, null);
         }
-        public AdapterResponse(String content, String reasoning, CacheUsage cacheUsage, String reasoningSignature) {
-            this(content, reasoning, cacheUsage, reasoningSignature, List.of());
-        }
-        public AdapterResponse(String content, String reasoning) { this(content, reasoning, null, null); }
-        public AdapterResponse(String content, String reasoning, CacheUsage cacheUsage) { this(content, reasoning, cacheUsage, null); }
     }
     HttpRequest buildRequest(String baseUrl, String apiKey, String model,
                              List<Message> messages, ApiRequestOptions options) throws Exception;

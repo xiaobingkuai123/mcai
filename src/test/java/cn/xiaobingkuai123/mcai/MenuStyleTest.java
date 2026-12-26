@@ -44,7 +44,7 @@ class MenuStyleTest {
         assertEquals("PAPER",gui.getString("defaults.material"));
     }
     @Test void descriptionPlaceholderExpandsIntoLinesAndArraysReplace() {
-        assertEquals(List.of("First","Second","Cost: 6"),MenuStyle.lines(List.of("{description}","Cost: {cost}"),Map.of("description","First\nSecond","cost","6")));
+        assertEquals(List.of("First","Second","Cost: 6"),MenuStyle.lines(List.of("{description}","Cost: {cost}"),Map.of("description","First\nSecond","cost","6")::get));
         var gui=new YamlConfiguration();gui.set("defaults.lore",List.of("one","two"));gui.set("groups.test.options.low.lore",List.of("{cost}"));
         assertEquals(List.of("{cost}"),MenuStyle.resolve(gui,"options-test","low").getStringList("lore"));
     }

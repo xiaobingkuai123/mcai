@@ -25,10 +25,10 @@ class ConversationRepositoryTest {
 
     @Test void auditSharesRoundTransactionAndPreservesExistingMessages(@org.junit.jupiter.api.io.TempDir java.nio.file.Path folder) throws Exception {
         var owner=ConversationOwner.console();var file=folder.resolve("sessions.db");
-        try(var db=new ConversationRepository(file.toFile(),5000,100)) {
+        try(var db=new ConversationRepository(file.toFile(),5000,100, ignoredOwner -> java.util.concurrent.CompletableFuture.completedFuture(1))) {
             long id=db.getActiveConversation(owner).join().id();
             var rows=java.util.List.of(new ConversationHistory.Message("user","old",1),new ConversationHistory.Message("assistant","answer",2));
-            db.appendRound(owner,id,rows,"connection","model").join();
+            db.appendRound(owner,id,rows,"connection","model", () -> true, null).join();
             var audit=new ConversationRepository.Audit("group","option","connection","chat","model",7,3,2,"{\"reasoning_effort\":\"high\"}");
             db.appendRound(owner,id,rows,"connection","model",()->true,audit).join();
             assertEquals(4,db.loadMessages(owner,id).join().size());
@@ -38,7 +38,7 @@ class ConversationRepositoryTest {
                 assertEquals(7,result.getLong("config_version"));assertEquals(2,result.getInt("charged_points"));assertFalse(result.next());
             }
         }
-        try(var reopened=new ConversationRepository(file.toFile(),5000,100)) {assertEquals(4,reopened.loadActiveSession(owner).join().messages().size());}
+        try(var reopened=new ConversationRepository(file.toFile(),5000,100, ignoredOwner -> java.util.concurrent.CompletableFuture.completedFuture(1))) {assertEquals(4,reopened.loadActiveSession(owner).join().messages().size());}
     }
 
     @Test void independentNumbersAndOwnerIsolation() {
@@ -68,7 +68,7 @@ class ConversationRepositoryTest {
             var first = db.createConversation(player).join();
             var second = db.createConversation(player).join();
             var foreign = db.createConversation(other).join();
-            db.appendRound(player, second.id(), round("{}"), "anthropic", "model").join();
+            db.appendRound(player, second.id(), round("{}"), "anthropic", "model", () -> true, null).join();
             assertEquals(1, db.getConversation(player, second.id()).join().roundCount());
             assertEquals(first, db.deleteConversation(player, second.id()).join());
             try (var connection = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("sessions.db"));
@@ -92,7 +92,7 @@ class ConversationRepositoryTest {
                 var first = db.createConversation(owner).join();
                 var second = db.createConversation(owner).join();
                 var third = db.createConversation(owner).join();
-                db.appendRound(owner, third.id(), round("{}"), "provider", "model").join();
+                db.appendRound(owner, third.id(), round("{}"), "provider", "model", () -> true, null).join();
                 db.deleteConversation(owner, first.id()).join();
                 db.deleteConversation(owner, second.id()).join();
                 assertEquals(1, db.createConversation(owner).join().historyNo());
@@ -121,10 +121,10 @@ class ConversationRepositoryTest {
         var messages = round("{\"signature\":\"opaque\\nvalue\"}");
         try (var db = repository(100, uuid -> 2)) {
             id = db.getActiveConversation(player).join().id();
-            assertThrows(CompletionException.class, () -> db.appendRound(player, id, round("{"), "anthropic", "model").join());
+            assertThrows(CompletionException.class, () -> db.appendRound(player, id, round("{"), "anthropic", "model", () -> true, null).join());
             assertEquals(List.of(), db.loadMessages(player, id).join());
             assertEquals(0, db.getConversation(player, id).join().roundCount());
-            db.appendRound(player, id, messages, "anthropic", "model");
+            db.appendRound(player, id, messages, "anthropic", "model", () -> true, null);
             db.setLocked(player, true);
         }
         try (var db = repository(100, uuid -> 2)) {
@@ -147,7 +147,7 @@ class ConversationRepositoryTest {
             }).filter(n -> n > 0).sorted().toList();
             assertEquals(List.of(1, 2, 3, 4, 5, 6), numbers);
             var active = db.getActiveConversation(player).join();
-            var claims = IntStream.range(0, 20).parallel().mapToObj(i -> db.claimTitleGeneration(player, active.id())).toList();
+            var claims = IntStream.range(0, 20).parallel().mapToObj(i -> db.claimTitleGeneration(player, active.id(), null)).toList();
             assertEquals(1, claims.stream().filter(claim -> claim.join()).count());
             assertTrue(db.updateTitle(player, active.id(), "Title", "READY").join());
             assertFalse(db.updateTitle(player, active.id(), "Old title", "FALLBACK").join());
@@ -161,10 +161,10 @@ class ConversationRepositoryTest {
             var first = db.getActiveConversation(player).join();
             var second = db.createConversation(player).join();
             assertThrows(CompletionException.class,
-                    () -> db.appendRound(player, first.id(), round("{}"), "anthropic", "model").join());
+                    () -> db.appendRound(player, first.id(), round("{}"), "anthropic", "model", () -> true, null).join());
             db.setActiveConversation(player, first.id()).join();
             assertThrows(CompletionException.class, () -> db.appendRound(player, first.id(), round("{}"),
-                    "anthropic", "model", () -> false).join());
+                    "anthropic", "model", () -> false, null).join());
             assertTrue(db.loadMessages(player, first.id()).join().isEmpty());
             assertTrue(db.loadMessages(player, second.id()).join().isEmpty());
         }
@@ -224,9 +224,9 @@ class ConversationRepositoryTest {
                 () -> ProviderResponseMetadata.encode("anthropic", "messages", null, null, raw));
         try (var db = repository(2, id -> 2)) {
             var session = db.getActiveConversation(player).join();
-            db.appendRound(player, session.id(), round(encoded), "anthropic", "model").join();
+            db.appendRound(player, session.id(), round(encoded), "anthropic", "model", () -> true, null).join();
             assertThrows(CompletionException.class,
-                    () -> db.appendRound(player, session.id(), round(raw.toString()), "anthropic", "model").join());
+                    () -> db.appendRound(player, session.id(), round(raw.toString()), "anthropic", "model", () -> true, null).join());
             assertEquals(round(encoded), db.loadMessages(player, session.id()).join());
         }
     }

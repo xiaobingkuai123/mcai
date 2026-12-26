@@ -27,12 +27,12 @@ class PublicBossBarsTest {
     @Test void publicPreviewRefreshesEarlyAtTheCodePointThreshold() {
         var scheduler = new PlayerStreamOutputTest.Scheduler();
         var bars = new PublicAiManager.PublicBossBars(scheduler, () -> true, (viewer, key) -> key, null, 3);
-        bars.accept(new AiStreamClient.Delta("", "\n"));
+        bars.accept(new AiStreamClient.Delta("", "\n", AiStreamClient.EventType.FINAL_ANSWER));
         assertFalse(bars.readyEarly());
         bars.refresh(List.of());
-        bars.accept(new AiStreamClient.Delta("", "\uD83D\uDE00a"));
+        bars.accept(new AiStreamClient.Delta("", "\uD83D\uDE00a", AiStreamClient.EventType.FINAL_ANSWER));
         assertFalse(bars.readyEarly());
-        bars.accept(new AiStreamClient.Delta("", "b"));
+        bars.accept(new AiStreamClient.Delta("", "b", AiStreamClient.EventType.FINAL_ANSWER));
         assertTrue(bars.readyEarly());
         bars.refresh(List.of());
         assertFalse(bars.readyEarly());
@@ -41,11 +41,11 @@ class PublicBossBarsTest {
         var scheduler = new PlayerStreamOutputTest.Scheduler();
         var a = new Recipient(); var b = new Recipient();
         var bars = new PublicAiManager.PublicBossBars(scheduler, () -> true, (viewer, key) -> key, null, 96);
-        bars.accept(new AiStreamClient.Delta("summary", ""));
+        bars.accept(new AiStreamClient.Delta("summary", "", AiStreamClient.EventType.RAW_REASONING));
         bars.refresh(List.of(a.player,b.player)); scheduler.run();
         assertEquals(1,a.shown.size()); assertEquals(1,b.shown.size());
         assertNotSame(a.shown.iterator().next(),b.shown.iterator().next());
-        bars.accept(new AiStreamClient.Delta("", "answer"));
+        bars.accept(new AiStreamClient.Delta("", "answer", AiStreamClient.EventType.FINAL_ANSWER));
         a.online=false;
         bars.refresh(List.of(a.player,b.player)); scheduler.run();
         assertEquals(1,b.shown.size()); assertTrue(a.chat.isEmpty()); assertTrue(b.chat.isEmpty());
@@ -59,20 +59,20 @@ class PublicBossBarsTest {
         bars.refresh(List.of(a.player,b.player)); scheduler.run();
         assertEquals(2,a.shown.size()); assertTrue(b.shown.isEmpty());
         bars.close(); scheduler.run();
-        bars.accept(new AiStreamClient.Delta("","late")); bars.refresh(List.of(a.player)); scheduler.run();
+        bars.accept(new AiStreamClient.Delta("","late", AiStreamClient.EventType.FINAL_ANSWER)); bars.refresh(List.of(a.player)); scheduler.run();
         assertEquals(Set.of(privateBar),a.shown);
     }
     @Test void reasoningPreviewCannotReplaceAnswerAndInvalidatedOutputStopsUpdating() {
         var scheduler=new PlayerStreamOutputTest.Scheduler();
         var recipient=new Recipient(); var active=new AtomicBoolean(true);
         var bars=new PublicAiManager.PublicBossBars(scheduler,active::get,(viewer,key)->key,null, 96);
-        bars.accept(new AiStreamClient.Delta("summary","")); bars.refresh(List.of(recipient.player)); scheduler.run();
+        bars.accept(new AiStreamClient.Delta("summary","", AiStreamClient.EventType.RAW_REASONING)); bars.refresh(List.of(recipient.player)); scheduler.run();
         var bar=(net.kyori.adventure.bossbar.BossBar)recipient.shown.iterator().next();
-        bars.accept(new AiStreamClient.Delta("","answer")); bars.refresh(List.of(recipient.player)); scheduler.run();
+        bars.accept(new AiStreamClient.Delta("","answer", AiStreamClient.EventType.FINAL_ANSWER)); bars.refresh(List.of(recipient.player)); scheduler.run();
         var answerName=bar.name();
-        bars.accept(new AiStreamClient.Delta("late summary","")); bars.refresh(List.of(recipient.player)); scheduler.run();
+        bars.accept(new AiStreamClient.Delta("late summary","", AiStreamClient.EventType.RAW_REASONING)); bars.refresh(List.of(recipient.player)); scheduler.run();
         assertEquals(answerName,bar.name());
-        active.set(false); bars.accept(new AiStreamClient.Delta("","late answer"));
+        active.set(false); bars.accept(new AiStreamClient.Delta("","late answer", AiStreamClient.EventType.FINAL_ANSWER));
         bars.refresh(List.of(recipient.player)); scheduler.run(); assertEquals(answerName,bar.name());
         bars.close(); scheduler.run(); assertTrue(recipient.shown.isEmpty());
     }

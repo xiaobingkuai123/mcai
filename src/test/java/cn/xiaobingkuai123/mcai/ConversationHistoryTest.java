@@ -12,7 +12,7 @@ class ConversationHistoryTest {
         for (int i = 1; i <= 5; i++) h.addRound(round(String.valueOf(i)));
         assertEquals(List.of("u4", "a4", "u5", "a5"), h.promptMessages().stream().map(ApiAdapter.Message::content).toList());
     }
-    @Test void accumulateRejectsAnotherRoundAfterLimitAndCanReset() {
+    @Test void accumulateRejectsAnotherRoundAfterLimit() {
         var h = new ConversationHistory(ConversationHistory.Mode.ACCUMULATE, 1);
         assertTrue(h.canAddRound());
         h.addRound(round("1"));
@@ -21,8 +21,7 @@ class ConversationHistoryTest {
         assertTrue(h.capped());
         assertEquals(List.of("u1", "a1"), h.promptMessages().stream().map(ApiAdapter.Message::content).toList());
         assertEquals(1, h.roundCount());
-        h.reset();
-        assertTrue(h.canAddRound());
+        assertFalse(h.canAddRound());
     }
     @Test void incompleteRoundRejected() { var h = new ConversationHistory(ConversationHistory.Mode.SLIDING, 2); assertThrows(IllegalArgumentException.class, () -> h.addRound(List.of(new ApiAdapter.Message("user", "u")))); }
     @Test void anthropicThinkingBlockDoesNotEndRoundEarly() {
@@ -52,29 +51,29 @@ class ConversationHistoryTest {
 
     @Test void fullDatabaseRestorationRejectsAccumulateAfterSlidingAndLoweredLimit(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) {
         var owner=ConversationOwner.console();
-        try(var sessions=new ConversationRepository(directory.toFile())) {
+        try(var sessions=new ConversationRepository(new java.io.File(directory.toFile(), "sessions.db"), 5000, 100, ignoredOwner -> java.util.concurrent.CompletableFuture.completedFuture(1))) {
             long id=sessions.getActiveConversation(owner).join().id();
-            for(int i=0;i<4;i++)sessions.appendRound(owner,id,List.of(new ConversationHistory.Message("user","q"+i,i),new ConversationHistory.Message("assistant","a"+i,i)),"c","m").join();
+            for(int i=0;i<4;i++)sessions.appendRound(owner,id,List.of(new ConversationHistory.Message("user","q"+i,i),new ConversationHistory.Message("assistant","a"+i,i)),"c","m", () -> true, null).join();
             var full=sessions.loadActiveSession(owner).join();
-            var sliding=new PrivateConversationPolicy(1,"plan",ConversationHistory.Mode.SLIDING,1);
+            var sliding=new PrivateConversationPolicy(ConversationHistory.Mode.SLIDING,1);
             assertEquals(1,sliding.restore(full.messages()).roundCount());
-            assertTrue(sliding.canStart(full));
+            assertTrue(sliding.restore(full.messages()).canAddRound());
             for(int limit:List.of(0,1,3,4)) {
-                var accumulate=new PrivateConversationPolicy(2,"plan",ConversationHistory.Mode.ACCUMULATE,limit);
-                assertFalse(accumulate.canStart(full));
-                assertFalse(accumulate.canStart(sessions.loadActiveSession(owner).join()));
+                var accumulate=new PrivateConversationPolicy(ConversationHistory.Mode.ACCUMULATE,limit);
+                assertFalse(accumulate.restore(full.messages()).canAddRound());
+                assertFalse(accumulate.restore(sessions.loadActiveSession(owner).join().messages()).canAddRound());
                 sessions.setActiveConversation(owner,id).join();
-                assertFalse(accumulate.canStart(sessions.loadActiveSession(owner).join()));
+                assertFalse(accumulate.restore(sessions.loadActiveSession(owner).join().messages()).canAddRound());
             }
             assertEquals(8,sessions.loadMessages(owner,id).join().size());
-            assertTrue(new PrivateConversationPolicy(3,"plan",ConversationHistory.Mode.SLIDING,0).canStart(full));
+            assertTrue(new PrivateConversationPolicy(ConversationHistory.Mode.SLIDING,0).restore(full.messages()).canAddRound());
         }
     }
 
     private static McAI isolatedPlugin() throws Exception {
         var field=sun.misc.Unsafe.class.getDeclaredField("theUnsafe"); field.setAccessible(true);
         var plugin=(McAI)((sun.misc.Unsafe)field.get(null)).allocateInstance(McAI.class);
-        for(String name:List.of("playerHistoryLocks","playerHistoryGenerations","activePlayerRequests","activeStreamOutputs","conversationMemories","activeSessionIds")) {
+        for(String name:List.of("playerHistoryLocks","playerHistoryGenerations","activePlayerRequests","activeStreamOutputs","activeSessionIds")) {
             var f=McAI.class.getDeclaredField(name); f.setAccessible(true); f.set(plugin,new java.util.concurrent.ConcurrentHashMap<>());
         }
         var candidate=McAI.class.getDeclaredField("candidateConfiguration"); candidate.setAccessible(true); candidate.set(plugin,new ThreadLocal<>());
@@ -87,27 +86,23 @@ class ConversationHistoryTest {
         var other = java.util.UUID.randomUUID();
         var owner = ConversationOwner.player(id);
         var otherOwner = ConversationOwner.player(other);
-        try (var sessions = new ConversationRepository(directory.toFile())) {
+        try (var sessions = new ConversationRepository(new java.io.File(directory.toFile(), "sessions.db"), 5000, 100, ignoredOwner -> java.util.concurrent.CompletableFuture.completedFuture(1))) {
             plugin.sessions = sessions;
             var oldSession = sessions.getActiveConversation(owner).join();
             var otherSession = sessions.getActiveConversation(otherOwner).join();
             plugin.activeSessionIds.put(id, oldSession.id());
             plugin.activeSessionIds.put(other, otherSession.id());
-            plugin.conversationMemories.put(id, new ConversationHistory(ConversationHistory.Mode.SLIDING, 3));
-            plugin.conversationMemories.put(other, new ConversationHistory(ConversationHistory.Mode.SLIDING, 3));
             Object old = new Object(), current = new Object();
             plugin.activePlayerRequests.put(id, old);
             plugin.activePlayerRequests.put(other, current);
             plugin.clearPlayerHistory(id);
             assertEquals(1, plugin.playerHistoryGeneration(id));
             assertNull(plugin.activePlayerRequests.get(id));
-            assertFalse(plugin.conversationMemories.containsKey(id));
             assertNull(plugin.activeSessionIds.get(id));
             assertEquals(1, sessions.getActiveConversation(owner).join().historyNo());
             assertNotEquals(oldSession.id(), sessions.getActiveConversation(owner).join().id());
             assertEquals(otherSession, sessions.getActiveConversation(otherOwner).join());
             assertSame(current, plugin.activePlayerRequests.get(other));
-            assertTrue(plugin.conversationMemories.containsKey(other));
             plugin.activePlayerRequests.put(id, current);
             plugin.activePlayerRequests.remove(id, old);
             assertSame(current, plugin.activePlayerRequests.get(id));
@@ -130,7 +125,7 @@ class ConversationHistoryTest {
         try(var executor=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             var task=executor.submit(()->plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin,candidate)));
             assertTrue(reached.await(5,java.util.concurrent.TimeUnit.SECONDS));
-            assertSame(old,plugin.runtime);assertSame(old.http,plugin.getHttpClient());assertSame(good,plugin.getConfig());
+            assertSame(old,plugin.runtime);assertSame(old.http,plugin.runtime.http);assertSame(good,plugin.getConfig());
             assertEquals(120,old.requests().values().iterator().next().configuration().getInt("ai.request.timeout-seconds"));
             release.countDown();task.get(5,java.util.concurrent.TimeUnit.SECONDS);
         }
@@ -151,10 +146,10 @@ class ConversationHistoryTest {
         java.nio.file.Files.createDirectories(folder.resolve("gui"));
         for(String file:java.util.List.of("config.yml","groups.yml","permissions.yml","gui/java.yml","gui/bedrock.yml"))java.nio.file.Files.copy(java.nio.file.Path.of("src/main/resources",file),folder.resolve(file));
         plugin.publishConfiguration(ConfigurationFixtures.prepare(plugin,good));
-        var modes=plugin.requestModes(); int timeout=plugin.getConfig().getInt("ai.request.timeout-seconds");
+        var modes=plugin.runtime.requests(); int timeout=plugin.getConfig().getInt("ai.request.timeout-seconds");
         var bad=org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(new java.io.StringReader(good.saveToString()));
         bad.set("ai.adapters.openai.api-type","unknown"); bad.set("ai.request.timeout-seconds",999);
         assertThrows(IllegalArgumentException.class,()->ConfigurationFixtures.prepare(plugin,bad));
-        assertSame(modes,plugin.requestModes()); assertSame(good,plugin.getConfig()); assertEquals(timeout,plugin.getConfig().getInt("ai.request.timeout-seconds"));
+        assertSame(modes,plugin.runtime.requests()); assertSame(good,plugin.getConfig()); assertEquals(timeout,plugin.getConfig().getInt("ai.request.timeout-seconds"));
     }
 }

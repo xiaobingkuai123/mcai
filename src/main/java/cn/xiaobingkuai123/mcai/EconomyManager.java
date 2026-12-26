@@ -17,7 +17,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.RejectedExecutionException;
 
 public class EconomyManager {
-    private static final int DEFAULT_HISTORY_ROUNDS = 5;
     private static final int DEFAULT_MAX_SESSIONS = 10;
     private final McAI plugin;
     // Last resolved limits survive disconnects for this plugin instance.
@@ -114,19 +113,13 @@ public class EconomyManager {
     }
 
     static final class GroupConfig {
-        final String name;
-        final String permission;
         final int maxPoints;
         final int maxQuestionLength;
-        final int maxHistory;
         final int maxSessions;
-        GroupConfig(String name, String permission, int maxPoints, int maxQuestionLength,
-                    int maxHistory, int maxSessions) {
-            this.name = name;
-            this.permission = permission;
+        GroupConfig(int maxPoints, int maxQuestionLength,
+                    int maxSessions) {
             this.maxPoints = maxPoints;
             this.maxQuestionLength = maxQuestionLength;
-            this.maxHistory = maxHistory;
             this.maxSessions = maxSessions;
         }
     }
@@ -199,12 +192,6 @@ public class EconomyManager {
         saveDailyUsageData();
     }
 
-    public int getCostForMode(String mode) {
-        var option=plugin.runtime.options.get(mode);
-        if(option==null)throw new IllegalArgumentException("Unknown group/option: "+mode);
-        return option.cost();
-    }
-
     RuntimeConfiguration.Plan plan(Player player) {return plugin.runtime.plan(player::hasPermission);}
     public GroupConfig getGroupConfig(Player player) {
         return sessionLimits.online(player.getUniqueId(), plugin.runtime, player::hasPermission);
@@ -229,8 +216,8 @@ public class EconomyManager {
 
     static GroupConfig groupConfig(RuntimeConfiguration.Plan plan) {
         var values = plan.values();
-        return new GroupConfig(plan.id(), plan.permission(), values.getInt("daily-free-points", 10),
-                values.getInt("request.max-question-length", 200), values.getInt("sessions.context-rounds", DEFAULT_HISTORY_ROUNDS),
+        return new GroupConfig(values.getInt("daily-free-points", 10),
+                values.getInt("request.max-question-length", 200),
                 values.getInt("sessions.max-count", DEFAULT_MAX_SESSIONS));
     }
     java.util.concurrent.CompletableFuture<Integer> resolveSessionLimit(UUID id) {
@@ -251,14 +238,6 @@ public class EconomyManager {
         return limit;
     }
 
-    public int getConversationRoundLimit(Player player) {
-        return getGroupConfig(player).maxHistory;
-    }
-
-    public int getConversationRoundCount(Player player) {
-        int limit = getConversationRoundLimit(player);
-        return plugin.chatManager.conversationMemory(player.getUniqueId(), limit).roundCount();
-    }
 
     public int getRemainingPoints(Player player) {
         GroupConfig config = getGroupConfig(player);
@@ -267,10 +246,6 @@ public class EconomyManager {
         return record.getRemaining(config.maxPoints);
     }
 
-    public boolean performPreChecks(Player player,String question,String mode) {
-        var generation=plugin.runtime;
-        return performPreChecks(player,question,mode,generation,generation.plan(player::hasPermission));
-    }
     boolean performPreChecks(Player player, String question, String mode,RuntimeConfiguration generation,RuntimeConfiguration.Plan plan) {
         if (plugin.activePlayerRequests.containsKey(player.getUniqueId())) {
             player.sendMessage(generation.languages.get(player, "stream-busy"));
@@ -301,18 +276,6 @@ public class EconomyManager {
         return true;
     }
 
-    boolean checkRateLimit(Player player) {
-        if (!plugin.getConfig().getBoolean("rate-limit.enabled",true)) return true;
-        return plugin.rateLimiter.acquire(player.getUniqueId(), plan(player).values().getInt("request.per-minute",3));
-    }
-
-    public Charge consumePoints(Player player, String mode) {
-        return consumePoints(player, getCostForMode(mode));
-    }
-
-    public Charge consumePoints(Player player,int cost) {
-        return consumePoints(player,cost,getGroupConfig(player),plugin.getConfig().getBoolean("daily-limit.enabled",true));
-    }
     Charge consumePoints(Player player, int cost,GroupConfig config,boolean dailyLimitEnabled) {
         if (cost < 0) throw new IllegalStateException("Negative points cost");
         if (!dailyLimitEnabled) return new Charge(null, "", 0);

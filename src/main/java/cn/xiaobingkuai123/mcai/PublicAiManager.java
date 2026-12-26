@@ -211,7 +211,6 @@ public final class PublicAiManager {
         return sanitizeContext(template.replace("{player}", localizedName));
     }
 
-    String resolvePlayerContext(org.bukkit.entity.Player player) {return resolvePlayerContext(player,settings);}
     private String resolvePlayerContext(org.bukkit.entity.Player player,Settings accepted) {
         String text = accepted.contextTemplate().replace("{player}", player.getName());
         try {

@@ -39,10 +39,6 @@ public class ChatManager {
         });
     }
 
-    boolean personalEnabled() {
-        return plugin.getConfig().getBoolean("ai.personal.enabled", true);
-    }
-
     public void askPlayer(Player player, String question, String mode) {
         plugin.schedulerAdapter.runTask(player, () -> {
             if (player.isOnline()) askPlayerOnEntity(player, question, mode);
@@ -62,7 +58,7 @@ public class ChatManager {
             final var requestSounds=generation.sounds;
             final var requestPlan=generation.plan(player::hasPermission);
             final var requestConfig=configured.configuration();
-            final var policy=PrivateConversationPolicy.resolve(generation,requestPlan);
+            final var policy=PrivateConversationPolicy.resolve(requestPlan);
             final var requestHistoryMode=policy.mode();
             final var titleSettings=generation.titles;
             final var requestClient=generation.http;
@@ -188,7 +184,6 @@ public class ChatManager {
                     synchronized (plugin.playerHistoryLock(playerId)) {
                         ensureActive(playerId, requestToken);
                         memory.addRound(completedRound);
-                        plugin.conversationMemories.put(playerId, memory);
                     }
                     title = claimTitle(owner, session.ref(), question, titleSettings);
                     generateTitle(title, titleSettings, configured, question, answer, nativeTitleRequested, response.generatedTitle(), generation);
@@ -441,29 +436,6 @@ public class ChatManager {
     }
 
 
-    ConversationHistory conversationMemory(UUID userId, int maxRounds) {
-        synchronized (plugin.playerHistoryLock(userId)) {
-            var player = plugin.getServer().getPlayer(userId);
-            var generation = plugin.runtime;
-            if (player != null && generation != null) {
-                var policy = PrivateConversationPolicy.resolve(generation, generation.plan(player::hasPermission));
-                var current = plugin.conversationMemories.get(userId);
-                if (current != null && current.mode() == policy.mode() && current.maxRounds() == policy.rounds()) {
-                    return current;
-                }
-                // UI-only cache. The request worker restores the complete database session.
-                var memory = new ConversationHistory(policy.mode(), policy.rounds());
-                plugin.conversationMemories.put(userId, memory);
-                return memory;
-            }
-            return plugin.conversationMemories.computeIfAbsent(userId, id -> {
-                var config = plugin.getConfig();
-                var mode = historyMode(config);
-                int rounds = Math.max(0, maxRounds);
-                return new ConversationHistory(mode, rounds);
-            });
-        }
-    }
 
     private static ConversationHistory.Mode historyMode(org.bukkit.configuration.ConfigurationSection config) {
         return "accumulate".equals(config.getString("ai.sessions.context.mode", "sliding"))

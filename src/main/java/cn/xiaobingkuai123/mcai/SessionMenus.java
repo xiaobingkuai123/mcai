@@ -42,14 +42,9 @@ final class SessionMenus {
         if(!result)player.sendMessage(text("no-permission"));return result;
     }
     private void main() {
-        if (bedrock) BedrockForms.openMainMenu(plugin, player);
-        else new JavaMainMenu(plugin, player).open();
+        GroupMenus.main(plugin, player);
     }
-    private enum View { OTHER, LIST, DETAIL, MESSAGES, SERVER, DELETE_CONFIRM, CLEAR_CONFIRM, MESSAGE_PART, BOOK_VOLUMES }
-
-    private void show(String title, String content, List<Button> buttons) {
-        show(View.OTHER, title, content, buttons);
-    }
+    private enum View { LIST, DETAIL, MESSAGES, SERVER, DELETE_CONFIRM, CLEAR_CONFIRM, MESSAGE_PART, BOOK_VOLUMES }
 
     private void show(View view, String title, String content, List<Button> buttons) {
         show(view,title,content,buttons,0,1);
@@ -443,15 +438,14 @@ final class SessionMenus {
                 plugin.invalidatePlayerRequests(playerId);
                 var output = plugin.activeStreamOutputs.remove(playerId);
                 if (output != null) output.closeNow();
-                operation = changeInDatabase(db, id, delete, clear).thenCompose(ignored -> db.loadActiveSession(owner));
+                operation = changeInDatabase(db, id, delete, clear).thenCompose(ignored -> db.getActiveConversation(owner));
             }
         }
         result(operation, value -> {
-            if (value instanceof ConversationRepository.Session session) {
+            if (owner.type() == ConversationOwner.Type.PLAYER && value instanceof ConversationRef session) {
                 synchronized (plugin.playerHistoryLock(playerId)) {
                     if (!plugin.activePlayerRequests.containsKey(playerId)) {
-                        plugin.activeSessionIds.put(playerId, session.ref().id());
-                        plugin.conversationMemories.put(playerId, PrivateConversationPolicy.resolve(plugin.runtime,plugin.runtime.plan(player::hasPermission)).restore(session.messages()));
+                        plugin.activeSessionIds.put(playerId, session.id());
                     }
                 }
             }
@@ -459,8 +453,8 @@ final class SessionMenus {
             if (!clear) {
                 plugin.sounds().play(player, delete ? "session-delete" : id == null ? "session-create" : "session-switch");
             }
-            if (id != null && !delete && value instanceof ConversationRepository.Session current)
-                player.sendMessage(text("session-command-opened", "number", Integer.toString(current.ref().historyNo())));
+            if (id != null && !delete && owner.type() == ConversationOwner.Type.PLAYER && value instanceof ConversationRef current)
+                player.sendMessage(text("session-command-opened", "number", Integer.toString(current.historyNo())));
             if (fromCommand) {
                 if (delete) player.closeInventory();
                 return;
